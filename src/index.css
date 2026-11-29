@@ -1,7 +1,93 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap');
-:root { font-family: 'DM Sans', system-ui, sans-serif; color: #edf4f2; background: #080b12; font-synthesis: none; text-rendering: optimizeLegibility; --ink:#edf4f2; --muted:#8e9aa7; --green:#3ce28b; --green-dark:#1bbf70; --mint:#143928; --border:#273241; --surface:#111722; --danger:#ff666f; }
-* { box-sizing: border-box; }
-body { margin: 0; min-width: 320px; min-height: 100vh; background:#080b12; }
-button, input, select { font: inherit; }
-button { cursor: pointer; }
-#root { min-height: 100vh; }
+@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap");
+
+:root {
+  font-family: "DM Sans", system-ui, sans-serif;
+  color: #edf4f2;
+  background: #080b12;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  --ink: #edf4f2;
+  --muted: #8e9aa7;
+  --green: #3ce28b;
+  --green-dark: #1bbf70;
+  --mint: #143928;
+  --border: #273241;
+  --surface: #111722;
+  --danger: #ff666f;
+  --page: #080b12;
+  --panel: #111722;
+  --panel-raised: #151e29;
+  --field: #0d131c;
+  --soft: #19232e;
+  --shadow: #0006;
+}
+
+:root[data-theme="light"] {
+  color: #17221e;
+  background: #f4f7f5;
+  --ink: #17221e;
+  --muted: #66736e;
+  --green: #16895c;
+  --green-dark: #0c7049;
+  --mint: #e2f3e9;
+  --border: #dce5e0;
+  --surface: #ffffff;
+  --danger: #c9434d;
+  --page: #f4f7f5;
+  --panel: #ffffff;
+  --panel-raised: #f8faf9;
+  --field: #ffffff;
+  --soft: #edf3ef;
+  --shadow: #18352818;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  min-width: 320px;
+  background: var(--page);
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  background: var(--page);
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+a:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--green) 55%, transparent);
+  outline-offset: 2px;
+}
+
+#root {
+  min-height: 100vh;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

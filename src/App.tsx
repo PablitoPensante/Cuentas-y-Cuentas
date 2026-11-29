@@ -20,6 +20,8 @@ import {
   Plus,
   Search,
   Settings,
+  Moon,
+  Sun,
   Sparkles,
   Trash2,
   Upload,
@@ -68,6 +70,16 @@ import type {
 } from "./lib/excel";
 
 type Screen = "inicio" | "movimientos" | "cuentas" | "excel" | "ajustes";
+type Theme = "light" | "dark";
+const THEME_STORAGE_KEY = "mis-cuentas-theme";
+
+function getInitialTheme(): Theme {
+  const savedTheme = localStorage.getItem(THEME_STORAGE_KEY);
+  if (savedTheme === "light" || savedTheme === "dark") return savedTheme;
+  return window.matchMedia("(prefers-color-scheme: light)").matches
+    ? "light"
+    : "dark";
+}
 const money = new Intl.NumberFormat("es-CO", {
   style: "currency",
   currency: "COP",
@@ -133,7 +145,15 @@ const demoGoals: FinancialGoal[] = [
   },
 ];
 
-function Login({ onDemo }: { onDemo: () => void }) {
+function Login({
+  onDemo,
+  theme,
+  onToggleTheme,
+}: {
+  onDemo: () => void;
+  theme: Theme;
+  onToggleTheme: () => void;
+}) {
   const [email, setEmail] = useState(""),
     [password, setPassword] = useState(""),
     [showPassword, setShowPassword] = useState(false);
@@ -178,6 +198,7 @@ function Login({ onDemo }: { onDemo: () => void }) {
         </div>
       </section>
       <section className="login-panel">
+        <ThemeButton theme={theme} onToggle={onToggleTheme} />
         <div className="login-card">
           <div className="mobile-logo">
             <WalletCards size={24} /> Mis cuentas
@@ -251,7 +272,9 @@ function Login({ onDemo }: { onDemo: () => void }) {
 }
 
 function App() {
+  const [theme, setTheme] = useState<Theme>(getInitialTheme);
   const [authenticated, setAuthenticated] = useState(false),
+    [authUserId, setAuthUserId] = useState<string | null>(null),
     [demoMode, setDemoMode] = useState(false),
     [screen, setScreen] = useState<Screen>("inicio");
   const [accounts, setAccounts] = useState<Account[]>([]),
@@ -270,23 +293,83 @@ function App() {
       null,
     ),
     [goalEditModal, setGoalEditModal] = useState<FinancialGoal | null>(null);
+  const authUserIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!supabase) return;
-    supabase.auth.getSession().then(({ data }) => {
-      const hasSession = Boolean(data.session);
-      setAuthenticated(hasSession);
-      if (!hasSession) setLoading(false);
-    });
-    const { data: listener } = supabase.auth.onAuthStateChange(
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.style.colorScheme = theme;
+    localStorage.setItem(THEME_STORAGE_KEY, theme);
+  }, [theme]);
+  useEffect(() => {
+    const authClient = supabase;
+    if (!authClient) return;
+
+    let active = true;
+    let receivedAuthEvent = false;
+
+    function clearPrivateData() {
+      setAccounts([]);
+      setCategories([]);
+      setTransactions([]);
+      setGoals([]);
+      setGoalEntries([]);
+      setProfile(null);
+      setExcelModel(null);
+    }
+
+    function applySession(userId: string | null) {
+      if (!active) return;
+
+      const userChanged = authUserIdRef.current !== userId;
+      authUserIdRef.current = userId;
+      setAuthenticated(Boolean(userId));
+
+      if (!userId) {
+        setAuthUserId(null);
+        clearPrivateData();
+        setLoading(false);
+        return;
+      }
+
+      if (userChanged) {
+        clearPrivateData();
+        setLoading(true);
+        setAuthUserId(userId);
+      }
+    }
+
+    const { data: listener } = authClient.auth.onAuthStateChange(
       (_event, session) => {
-        setAuthenticated(Boolean(session));
-        setLoading(Boolean(session));
+        receivedAuthEvent = true;
+        applySession(session?.user.id ?? null);
       },
     );
-    return () => listener.subscription.unsubscribe();
+
+    const restoreTimeout = window.setTimeout(() => {
+      if (!active || receivedAuthEvent) return;
+
+      setLoading(false);
+      void authClient.auth
+        .getSession()
+        .then(({ data, error }) => {
+          if (error) throw error;
+          applySession(data.session?.user.id ?? null);
+        })
+        .catch((error: unknown) => {
+          console.error("No se pudo restaurar la sesión de Supabase", error);
+          applySession(null);
+        });
+    }, 5000);
+
+    return () => {
+      active = false;
+      window.clearTimeout(restoreTimeout);
+      listener.subscription.unsubscribe();
+    };
   }, []);
   useEffect(() => {
-    if (!authenticated) return;
+    if (!authUserId) return;
+
+    let active = true;
     ensureStarterData()
       .then(async () => {
         const [finance, userProfile, model] = await Promise.all([
@@ -294,6 +377,7 @@ function App() {
           loadProfile(),
           loadActiveExcelModel(),
         ]);
+        if (!active || authUserIdRef.current !== authUserId) return;
         setAccounts(finance.accounts);
         setCategories(finance.categories);
         setTransactions(finance.transactions);
@@ -302,8 +386,17 @@ function App() {
         setProfile(userProfile);
         setExcelModel(model);
       })
-      .finally(() => setLoading(false));
-  }, [authenticated]);
+      .catch((error: unknown) => {
+        console.error("No se pudieron cargar las cuentas", error);
+      })
+      .finally(() => {
+        if (active && authUserIdRef.current === authUserId) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [authUserId]);
   const totals = useMemo(() => {
     const income = transactions
       .filter((item) => item.kind === "income")
@@ -483,7 +576,16 @@ function App() {
         <p>Preparando tus cuentas…</p>
       </div>
     );
-  if (!authenticated && !demoMode) return <Login onDemo={enterDemo} />;
+  if (!authenticated && !demoMode)
+    return (
+      <Login
+        onDemo={enterDemo}
+        theme={theme}
+        onToggleTheme={() =>
+          setTheme((current) => (current === "dark" ? "light" : "dark"))
+        }
+      />
+    );
   const title =
     screen === "inicio"
       ? `Hola, ${profile?.display_name || "bienvenido"}`
@@ -541,6 +643,14 @@ function App() {
           </div>
           <div className="profile-chip">
             <span>{profile?.role === "owner" ? "Propietario" : "Usuario"}</span>
+            <ThemeButton
+              theme={theme}
+              onToggle={() =>
+                setTheme((current) =>
+                  current === "dark" ? "light" : "dark",
+                )
+              }
+            />
             <button className="avatar" aria-label="Perfil">
               <UserRound size={20} />
             </button>
@@ -668,6 +778,43 @@ function App() {
       )}
     </div>
   );
+}
+
+function ThemeButton({
+  theme,
+  onToggle,
+}: {
+  theme: Theme;
+  onToggle: () => void;
+}) {
+  const nextTheme = theme === "dark" ? "claro" : "oscuro";
+  return (
+    <button
+      type="button"
+      className="theme-toggle"
+      onClick={onToggle}
+      aria-label={`Cambiar a tema ${nextTheme}`}
+      title={`Cambiar a tema ${nextTheme}`}
+    >
+      {theme === "dark" ? <Sun size={19} /> : <Moon size={19} />}
+      <span>{theme === "dark" ? "Claro" : "Oscuro"}</span>
+    </button>
+  );
+}
+
+function useModalBehavior(onClose: () => void) {
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [onClose]);
 }
 
 function NavButton({
@@ -1673,6 +1820,7 @@ function TransactionModal({
     [date, setDate] = useState(todayIso),
     [note, setNote] = useState(""),
     [busy, setBusy] = useState(false);
+  useModalBehavior(onClose);
   const visibleCategories = categories.filter((item) => item.kind === kind);
   function chooseKind(value: TransactionKind) {
     setKind(value);
@@ -1698,13 +1846,23 @@ function TransactionModal({
   }
   return (
     <div className="modal-backdrop">
-      <section className="modal">
+      <section
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="transaction-modal-title"
+      >
         <div className="modal-header">
           <div>
             <p className="eyebrow">NUEVO REGISTRO</p>
-            <h3>Registrar movimiento</h3>
+            <h3 id="transaction-modal-title">Registrar movimiento</h3>
           </div>
-          <button className="icon-button" onClick={onClose}>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={onClose}
+            aria-label="Cerrar modal"
+          >
             <X />
           </button>
         </div>
@@ -1821,6 +1979,7 @@ function GoalEntryModal({
     [date, setDate] = useState(todayIso),
     [note, setNote] = useState(""),
     [busy, setBusy] = useState(false);
+  useModalBehavior(onClose);
   const isInstallment = goal.kind === "installment";
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -1838,18 +1997,28 @@ function GoalEntryModal({
   }
   return (
     <div className="modal-backdrop">
-      <section className="modal goal-modal">
+      <section
+        className="modal goal-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="goal-entry-modal-title"
+      >
         <div className="modal-header">
           <div>
             <p className="eyebrow">
               {isInstallment ? "NUEVA CUOTA" : "NUEVO AHORRO"}
             </p>
-            <h3>
+            <h3 id="goal-entry-modal-title">
               {isInstallment ? "Registrar cuota" : "Registrar ahorro"} ·{" "}
               {goal.name}
             </h3>
           </div>
-          <button className="icon-button" onClick={onClose}>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={onClose}
+            aria-label="Cerrar modal"
+          >
             <X />
           </button>
         </div>
@@ -1928,6 +2097,7 @@ function GoalEditModal({
     [planned, setPlanned] = useState(String(goal.planned_amount)),
     [color, setColor] = useState(goal.color),
     [busy, setBusy] = useState(false);
+  useModalBehavior(onClose);
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     setBusy(true);
@@ -1944,17 +2114,27 @@ function GoalEditModal({
   }
   return (
     <div className="modal-backdrop">
-      <section className="modal goal-modal">
+      <section
+        className="modal goal-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="goal-edit-modal-title"
+      >
         <div className="modal-header">
           <div>
             <p className="eyebrow">EDITAR OBJETIVO</p>
-            <h3>
+            <h3 id="goal-edit-modal-title">
               {goal.kind === "installment"
                 ? "Plan de cuotas"
                 : "Plan de ahorro"}
             </h3>
           </div>
-          <button className="icon-button" onClick={onClose}>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={onClose}
+            aria-label="Cerrar modal"
+          >
             <X />
           </button>
         </div>
@@ -2030,6 +2210,7 @@ function AccountModal({
     [opening, setOpening] = useState(String(account?.opening_balance ?? 0)),
     [color, setColor] = useState(account?.color || "#3ce28b"),
     [busy, setBusy] = useState(false);
+  useModalBehavior(onClose);
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     setBusy(true);
@@ -2044,15 +2225,27 @@ function AccountModal({
   }
   return (
     <div className="modal-backdrop">
-      <section className="modal account-modal">
+      <section
+        className="modal account-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="account-modal-title"
+      >
         <div className="modal-header">
           <div>
             <p className="eyebrow">
               {account ? "EDITAR CUENTA" : "NUEVA CUENTA"}
             </p>
-            <h3>{account ? account.name : "Añadir dónde está tu dinero"}</h3>
+            <h3 id="account-modal-title">
+              {account ? account.name : "Añadir dónde está tu dinero"}
+            </h3>
           </div>
-          <button className="icon-button" onClick={onClose}>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={onClose}
+            aria-label="Cerrar modal"
+          >
             <X />
           </button>
         </div>
