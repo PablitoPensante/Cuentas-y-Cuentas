@@ -11,9 +11,11 @@ Aplicación personal para escritorio y móvil que administra cuentas, saldos, in
 - Creación, edición y desactivación de cuentas; al desactivar una cuenta se conserva el historial.
 - Plan de cuotas del carro con meta, valor de cuota, barra de progreso y registro de cada pago.
 - Plan de ahorro para la consola con meta editable, aporte sugerido y registro de ahorros.
-- Importación de archivos `.xlsx` de hasta 5 MB y 5.000 movimientos.
-- Modelo Excel definido por el propietario: detecta hoja, fila de encabezados y columnas, y permite relacionarlas con los campos de la aplicación.
-- Validación estricta contra el modelo activo y prevención de duplicados.
+- Importación de archivos `.xlsx` de hasta 10 MB y 10.000 filas de datos.
+- Lectura automática de todas las hojas compatibles del libro, aunque sus encabezados estén en filas distintas.
+- Reconocimiento del formato estándar Fecha/Tipo/Monto y del formato histórico separado en Ingresos/Egresos.
+- Consolidación con hoja de origen, categorización automática, vista previa por hoja y prevención de duplicados.
+- Referencia Excel editable únicamente por el propietario; no es obligatorio que las demás hojas tengan exactamente el mismo nombre.
 - Sin botones ni funciones para descargar plantillas, copias compatibles, exportaciones o formatos oficiales.
 
 ## Activación con Supabase
@@ -41,15 +43,16 @@ node scripts/create-users.mjs
 
 Las contraseñas suministradas por el propietario no se escriben en el repositorio. La clave `service_role` es exclusivamente administrativa: nunca debe ponerse en `.env.local`, en variables `VITE_*` ni en el navegador.
 
-## Cómo funciona el modelo Excel
+## Cómo funciona la importación de Excel
 
 1. Pablo entra como propietario y abre **Excel**.
-2. Usa **Cargar Excel como nuevo modelo**.
-3. La aplicación detecta la hoja, la fila de encabezados y las columnas.
-4. El propietario relaciona Fecha, Tipo, Cuenta, Categoría, Descripción, Monto y la Nota opcional.
-5. Al activarlo, cualquier importación posterior debe coincidir con esa misma hoja, fila y orden de columnas.
+2. Selecciona la cuenta que se usará cuando una hoja antigua no indique una cuenta.
+3. Usa **Seleccionar Excel**. La aplicación revisa todas las hojas y detecta su fila de encabezados.
+4. Los movimientos compatibles se consolidan en una sola vista previa, conservando la hoja y fila de origen.
+5. Las filas válidas se pueden importar aunque otras filas antiguas tengan fechas incompletas.
+6. **Cargar Excel como referencia** permite al propietario guardar una relación visual de columnas, sin convertirla en una restricción rígida.
 
-Nancy puede usar el modelo activo para importar sus propios movimientos, pero no puede modificarlo. Las cuentas y categorías mencionadas en cada archivo deben existir en el usuario que realiza la importación.
+Nancy puede importar sus propios movimientos, pero no puede modificar la referencia del propietario. Las hojas sin cuenta usan la cuenta elegida antes del análisis y las categorías históricas se relacionan con las categorías disponibles del usuario.
 
 ## Comandos
 

@@ -3,12 +3,11 @@ import type {
   Account,
   Category,
   ExcelMapping,
-  ExcelModel,
   NewTransaction,
 } from "../types/finance";
 
-const MAX_FILE_SIZE = 5 * 1024 * 1024;
-const MAX_ROWS = 5000;
+const MAX_FILE_SIZE = 10 * 1024 * 1024;
+const MAX_ROWS = 10000;
 export const MODEL_FIELDS: Array<{
   key: keyof ExcelMapping;
   label: string;
@@ -28,10 +27,19 @@ async function newWorkbook() {
   return new module.default.Workbook();
 }
 
-export type ExcelRowError = { row: number; messages: string[] };
+export type ExcelRowError = { sheet: string; row: number; messages: string[] };
 export type ExcelImportRow = NewTransaction & {
   source_import_id: string;
   source_row: number;
+  source_sheet: string;
+};
+export type SheetImportSummary = {
+  sheet: string;
+  headerRow: number;
+  mode: "standard" | "income-expense";
+  imported: number;
+  rejected: number;
+  columns: string[];
 };
 export type ExcelValidationResult = {
   fileName: string;
@@ -39,6 +47,8 @@ export type ExcelValidationResult = {
   totalRows: number;
   rows: ExcelImportRow[];
   errors: ExcelRowError[];
+  sheets: SheetImportSummary[];
+  ignoredSheets: string[];
 };
 export type InspectedExcelModel = {
   fileName: string;
@@ -53,36 +63,56 @@ function normalize(value: string) {
     .trim()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
-    .toLocaleUpperCase("es");
+    .toLocaleUpperCase("es")
+    .replace(/\s+/g, " ");
 }
-
+function rawValue(cell: ExcelJS.Cell): unknown {
+  const value = cell.value;
+  if (value && typeof value === "object" && "result" in value)
+    return value.result;
+  return value;
+}
 function textValue(value: unknown) {
   if (value === null || value === undefined) return "";
-  if (typeof value === "object") return "";
+  if (value instanceof Date) return value.toISOString().slice(0, 10);
+  if (typeof value === "object") {
+    if ("richText" in value && Array.isArray(value.richText))
+      return value.richText
+        .map((part) => part.text)
+        .join("")
+        .trim();
+    if ("text" in value) return String(value.text).trim();
+    return "";
+  }
   return String(value).trim();
 }
-
-function hasFormula(value: unknown) {
-  return Boolean(value && typeof value === "object" && "formula" in value);
+function numberValue(value: unknown) {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  const text = textValue(value).replace(/[$\s]/g, "");
+  if (!text) return null;
+  const normalized =
+    text.includes(",") && text.includes(".")
+      ? text.replace(/\./g, "").replace(",", ".")
+      : text.replace(/,/g, "");
+  const parsed = Number(normalized);
+  return Number.isFinite(parsed) ? parsed : null;
 }
-
 function dateToIso(value: unknown): string | null {
-  if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    const year = value.getFullYear(),
-      month = String(value.getMonth() + 1).padStart(2, "0"),
-      day = String(value.getDate()).padStart(2, "0");
-    return `${year}-${month}-${day}`;
+  if (value instanceof Date && !Number.isNaN(value.getTime()))
+    return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
+  if (typeof value === "number" && value > 1) {
+    const epoch = new Date(Date.UTC(1899, 11, 30));
+    epoch.setUTCDate(epoch.getUTCDate() + value);
+    return `${epoch.getUTCFullYear()}-${String(epoch.getUTCMonth() + 1).padStart(2, "0")}-${String(epoch.getUTCDate()).padStart(2, "0")}`;
   }
-  if (typeof value !== "string") return null;
-  const text = value.trim();
+  const text = textValue(value);
   let match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
   if (match) return validIso(match[1], match[2], match[3]);
-  match = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text);
+  match = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(text);
   return match
     ? validIso(match[3], match[2].padStart(2, "0"), match[1].padStart(2, "0"))
     : null;
 }
-
 function validIso(year: string, month: string, day: string) {
   const candidate = new Date(`${year}-${month}-${day}T12:00:00`);
   if (
@@ -94,21 +124,45 @@ function validIso(year: string, month: string, day: string) {
     return null;
   return `${year}-${month}-${day}`;
 }
-
+const months = new Map([
+  ["ENERO", 1],
+  ["FEBRERO", 2],
+  ["MARZO", 3],
+  ["ABRIL", 4],
+  ["MAYO", 5],
+  ["JUNIO", 6],
+  ["JULIO", 7],
+  ["AGOSTO", 8],
+  ["SEPTIEMBRE", 9],
+  ["SETIEMBRE", 9],
+  ["OCTUBRE", 10],
+  ["NOVIEMBRE", 11],
+  ["DICIEMBRE", 12],
+]);
+function splitDate(year: string, month: string, day: string) {
+  const yearNumber = Number(year),
+    monthNumber = months.get(normalize(month)) || Number(month),
+    dayNumber = Number(day);
+  if (!yearNumber || !monthNumber || !dayNumber) return null;
+  return validIso(
+    String(yearNumber),
+    String(monthNumber).padStart(2, "0"),
+    String(dayNumber).padStart(2, "0"),
+  );
+}
 async function sha256(bytes: Uint8Array) {
   const digest = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
   return Array.from(new Uint8Array(digest))
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
 }
-
 async function loadFile(file: File) {
   if (!file.name.toLocaleLowerCase("es").endsWith(".xlsx"))
     throw new Error("Solo se aceptan archivos con extensión .xlsx.");
   if (file.size > MAX_FILE_SIZE)
-    throw new Error("El archivo supera el límite de 5 MB.");
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const workbook = await newWorkbook();
+    throw new Error("El archivo supera el límite de 10 MB.");
+  const bytes = new Uint8Array(await file.arrayBuffer()),
+    workbook = await newWorkbook();
   try {
     await workbook.xlsx.load(bytes as unknown as ExcelJS.Buffer);
   } catch {
@@ -117,213 +171,416 @@ async function loadFile(file: File) {
   return { bytes, workbook };
 }
 
-function detectHeader(sheet: ExcelJS.Worksheet) {
-  let best = { row: 1, headers: [] as string[], score: -1 };
-  const last = Math.min(sheet.actualRowCount || 20, 25);
-  for (let rowNumber = 1; rowNumber <= last; rowNumber += 1) {
-    const row = sheet.getRow(rowNumber);
-    const headers: string[] = [];
-    for (let column = 1; column <= Math.min(row.cellCount, 40); column += 1) {
-      const text = row.getCell(column).text.trim();
-      if (text) headers.push(text);
+const headerConcepts = [
+  /FECHA/,
+  /ANO|AÑO/,
+  /^MES$/,
+  /^DIA$/,
+  /TIPO/,
+  /CUENTA/,
+  /CATEGOR|ESTATUS/,
+  /DESCRIP|DETALLE/,
+  /MONTO|VALOR|IMPORTE/,
+  /INGRES/,
+  /EGRES|GASTO/,
+];
+function sheetHeader(sheet: ExcelJS.Worksheet) {
+  let best: {
+    row: number;
+    cells: Array<{ column: number; text: string; normalized: string }>;
+    score: number;
+  } | null = null;
+  for (
+    let rowNumber = 1;
+    rowNumber <= Math.min(sheet.actualRowCount || 30, 30);
+    rowNumber += 1
+  ) {
+    const cells: Array<{ column: number; text: string; normalized: string }> =
+      [];
+    for (
+      let column = 1;
+      column <= Math.min(sheet.actualColumnCount || 40, 40);
+      column += 1
+    ) {
+      const text = textValue(rawValue(sheet.getRow(rowNumber).getCell(column)));
+      if (text) cells.push({ column, text, normalized: normalize(text) });
     }
-    const unique = new Set(headers.map(normalize)).size;
-    const score =
-      unique * 3 +
-      headers.filter((value) =>
-        /fecha|tipo|cuenta|categor|descrip|monto|ingreso|egreso|nota/i.test(
-          value,
-        ),
-      ).length *
-        4;
-    if (headers.length >= 2 && score > best.score)
-      best = { row: rowNumber, headers, score };
+    const score = headerConcepts.filter((concept) =>
+      cells.some((cell) => concept.test(cell.normalized)),
+    ).length;
+    if (score >= 3 && (!best || score > best.score))
+      best = { row: rowNumber, cells, score };
   }
-  if (!best.headers.length)
-    throw new Error("No encontramos una fila de encabezados utilizable.");
-  if (new Set(best.headers.map(normalize)).size !== best.headers.length)
-    throw new Error("La fila detectada contiene encabezados repetidos.");
   return best;
 }
-
-function suggestMapping(headers: string[]): ExcelMapping {
-  const find = (...patterns: RegExp[]) =>
-    headers.find((header) =>
-      patterns.some((pattern) => pattern.test(normalize(header))),
-    ) || "";
+function findColumn(
+  cells: Array<{ column: number; normalized: string }>,
+  patterns: RegExp[],
+  excluded: RegExp[] = [],
+) {
+  return (
+    cells.find(
+      (cell) =>
+        patterns.some((pattern) => pattern.test(cell.normalized)) &&
+        !excluded.some((pattern) => pattern.test(cell.normalized)),
+    )?.column || 0
+  );
+}
+function standardColumns(cells: Array<{ column: number; normalized: string }>) {
   return {
-    date: find(/^FECHA$/, /^DATE$/, /DIA/),
-    type: find(/^TIPO$/, /TIPO.*MOV/, /NATURALEZA/),
-    account: find(/^CUENTA$/, /BANCO/, /BOLSILLO/),
-    category: find(/^CATEGORIA$/, /ESTATUS.*EGRES/, /CLASIFICACION/),
-    description: find(
+    date: findColumn(cells, [/^FECHA$/, /^DATE$/]),
+    type: findColumn(cells, [/^TIPO$/, /NATURALEZA/]),
+    account: findColumn(cells, [/^CUENTA$/, /BANCO/, /BOLSILLO/]),
+    category: findColumn(cells, [/^CATEGORIA$/, /CLASIFICACION/]),
+    description: findColumn(cells, [
       /^DESCRIPCION$/,
-      /CONCEPTO/,
-      /DETALLE.*EGRES/,
+      /^CONCEPTO$/,
       /^DETALLE$/,
-    ),
-    amount: find(
-      /^MONTO$/,
-      /^VALOR$/,
-      /^IMPORTE$/,
-      /^EGRESOS?$/,
-      /^INGRESOS?$/,
-    ),
-    note: find(/^NOTA$/, /OBSERVACION/, /COMENTARIO/),
+    ]),
+    amount: findColumn(cells, [/^MONTO$/, /^VALOR$/, /^IMPORTE$/]),
+    note: findColumn(cells, [/^NOTA$/, /OBSERVACION/, /COMENTARIO/]),
   };
 }
-
+function splitColumns(cells: Array<{ column: number; normalized: string }>) {
+  const month = findColumn(cells, [/^MES$/]);
+  const explicitDay = findColumn(cells, [/^DIA$/]);
+  const numericDay =
+    cells.find(
+      (cell) => cell.column === month + 1 && /^\d{1,2}$/.test(cell.normalized),
+    )?.column || 0;
+  return {
+    year: findColumn(cells, [/^AÑO$/, /^ANO$/]),
+    month,
+    day: explicitDay || numericDay,
+    date: findColumn(cells, [/^FECHA$/]),
+    incomes: cells
+      .filter((cell) =>
+        /^(OTROS )?INGRESOS?$|^ENTRADAS?$/.test(cell.normalized),
+      )
+      .map((cell) => cell.column),
+    expense: findColumn(cells, [/^EGRESOS?$/, /^GASTOS?$/, /^SALIDAS?$/]),
+    incomeCategory: findColumn(
+      cells,
+      [/^ESTATUS$/, /ESTATUS.*INGRES/, /CATEGORIA.*INGRES/],
+      [/EGRES/],
+    ),
+    incomeDescription: findColumn(
+      cells,
+      [/^DETALLE$/, /DESCRIPCION.*INGRES/],
+      [/EGRES/],
+    ),
+    expenseCategory: findColumn(cells, [
+      /ESTATUS.*EGRES/,
+      /CATEGORIA.*EGRES/,
+      /ESTATUS.*GASTO/,
+    ]),
+    expenseDescription: findColumn(cells, [
+      /DESCRIPCION.*EGRES/,
+      /DETALLE.*EGRES/,
+      /^DESCRIPCION$/,
+    ]),
+  };
+}
+function suggestedMapping(headers: string[]): ExcelMapping {
+  const cells = headers.map((text, index) => ({
+      column: index + 1,
+      normalized: normalize(text),
+    })),
+    columns = standardColumns(cells);
+  const get = (column: number) => (column ? headers[column - 1] : "");
+  return {
+    date: get(columns.date),
+    type: get(columns.type),
+    account: get(columns.account),
+    category: get(columns.category),
+    description: get(columns.description),
+    amount: get(columns.amount),
+    note: get(columns.note),
+  };
+}
 export async function inspectExcelModel(
   file: File,
 ): Promise<InspectedExcelModel> {
   const { workbook } = await loadFile(file);
   let best: {
     sheet: ExcelJS.Worksheet;
-    row: number;
-    headers: string[];
-    score: number;
+    header: NonNullable<ReturnType<typeof sheetHeader>>;
   } | null = null;
   for (const sheet of workbook.worksheets.filter(
     (item) => item.state === "visible",
   )) {
-    const detected = detectHeader(sheet);
-    const score = detected.headers.length;
-    if (!best || score > best.score) best = { sheet, ...detected, score };
+    const header = sheetHeader(sheet);
+    if (header && (!best || header.score > best.header.score))
+      best = { sheet, header };
   }
   if (!best)
-    throw new Error("El archivo no contiene hojas visibles con encabezados.");
+    throw new Error(
+      "No encontramos columnas financieras reconocibles en las hojas del archivo.",
+    );
+  const headers = best.header.cells.map((cell) => cell.text);
   return {
     fileName: file.name,
     sheetName: best.sheet.name,
-    headerRow: best.row,
-    headers: best.headers,
-    suggestedMapping: suggestMapping(best.headers),
+    headerRow: best.header.row,
+    headers,
+    suggestedMapping: suggestedMapping(headers),
   };
 }
 
-export async function validateExcelWithModel(
+function resolveCategory(
+  kind: "income" | "expense",
+  source: string,
+  sheet: string,
+  categories: Category[],
+) {
+  const normalized = normalize(`${source} ${sheet}`);
+  const exact = categories.find(
+    (category) =>
+      category.kind === kind && normalized.includes(normalize(category.name)),
+  );
+  if (exact) return exact;
+  const aliases: Array<[RegExp, string]> =
+    kind === "income"
+      ? [[/SUELDO|CONTRATO|NOMINA|SALARIO/, "Sueldo"]]
+      : [
+          [/PELUDO|VETERIN|ARENA|MASCOTA|NERO|ALBUS/, "Peludos"],
+          [/TRANSPORTE|INDRIVE|PASAJE|TAXI|BUS/, "Transporte"],
+          [/CARRO|SPARK|GASOLINA|TANQUEO|PEAJE/, "Carro"],
+          [/DEUDA|PRESTAMO|CREDITO|TC |TARJETA/, "Deudas"],
+          [/JUEGO|ROBUX|SUSCRIP|CRUNCHY|NETFLIX/, "Suscripciones y juegos"],
+          [/COMIDA|ALMUERZO|DESAYUNO|CENA|MERCADO/, "Comida"],
+          [/SALUD|MEDIC|DROGUERIA/, "Salud"],
+          [/HOGAR|CASA|SERVICIO/, "Hogar"],
+          [/PERSONAL|DANIELA|ROPA|REGALO/, "Personal"],
+        ];
+  const alias = aliases.find(([pattern]) => pattern.test(normalized));
+  const target =
+    alias?.[1] || (kind === "income" ? "Otros ingresos" : "Otros gastos");
+  return (
+    categories.find(
+      (category) =>
+        category.kind === kind &&
+        normalize(category.name) === normalize(target),
+    ) || categories.find((category) => category.kind === kind)
+  );
+}
+function resolveAccount(
+  source: string,
+  accounts: Account[],
+  defaultAccountId: string,
+) {
+  const normalized = normalize(source);
+  return (
+    accounts.find(
+      (account) => normalized && normalized.includes(normalize(account.name)),
+    ) ||
+    accounts.find((account) => account.id === defaultAccountId) ||
+    accounts[0]
+  );
+}
+function inferredYear(fileName: string, sheetName: string) {
+  const match = /(20\d{2})/.exec(`${sheetName} ${fileName}`);
+  return match?.[1] || String(new Date().getFullYear());
+}
+
+export async function validateExcelWorkbook(
   file: File,
-  model: ExcelModel,
   accounts: Account[],
   categories: Category[],
+  defaultAccountId: string,
 ): Promise<ExcelValidationResult> {
-  const { bytes, workbook } = await loadFile(file);
-  const fileHash = await sha256(bytes);
-  const sheet = workbook.getWorksheet(model.sheet_name);
-  if (!sheet)
-    throw new Error(
-      `Falta la hoja ${model.sheet_name}, definida por el modelo activo.`,
-    );
-  const actualHeaders = model.headers.map((_, index) =>
-    sheet
-      .getRow(model.header_row)
-      .getCell(index + 1)
-      .text.trim(),
-  );
-  if (
-    actualHeaders.some(
-      (value, index) => normalize(value) !== normalize(model.headers[index]),
-    )
-  )
-    throw new Error("Las columnas no coinciden con el modelo activo.");
-  const indexes = Object.fromEntries(
-    Object.entries(model.mapping).map(([key, header]) => [
-      key,
-      header
-        ? model.headers.findIndex(
-            (item) => normalize(item) === normalize(header),
-          ) + 1
-        : 0,
-    ]),
-  ) as Record<keyof ExcelMapping, number>;
-  const accountMap = new Map(
-    accounts.map((item) => [normalize(item.name), item]),
-  );
-  const categoryMap = new Map(
-    categories.map((item) => [`${item.kind}:${normalize(item.name)}`, item]),
-  );
-  const rows: ExcelImportRow[] = [],
-    errors: ExcelRowError[] = [];
-  const dataRows = sheet.actualRowCount - model.header_row;
-  if (dataRows > MAX_ROWS)
-    throw new Error(`El archivo supera el máximo de ${MAX_ROWS} movimientos.`);
-  for (
-    let rowNumber = model.header_row + 1;
-    rowNumber <= sheet.actualRowCount;
-    rowNumber += 1
-  ) {
-    const row = sheet.getRow(rowNumber);
-    const mappedValues = Object.fromEntries(
-      Object.entries(indexes).map(([key, index]) => [
-        key,
-        index ? row.getCell(index).value : null,
-      ]),
-    ) as Record<keyof ExcelMapping, unknown>;
-    if (
-      Object.values(mappedValues).every(
-        (value) =>
-          value === null || value === undefined || textValue(value) === "",
-      )
-    )
-      continue;
-    const messages: string[] = [];
-    if (Object.values(mappedValues).some(hasFormula))
-      messages.push("No se permiten fórmulas en las columnas mapeadas.");
-    const occurredOn = dateToIso(mappedValues.date);
-    if (!occurredOn) messages.push("La fecha no es válida.");
-    const typeText = normalize(textValue(mappedValues.type));
-    const kind = /^(INGRESO|INCOME|ENTRADA)$/.test(typeText)
-      ? "income"
-      : /^(GASTO|EGRESO|EXPENSE|SALIDA)$/.test(typeText)
-        ? "expense"
-        : null;
-    if (!kind) messages.push("El tipo debe indicar INGRESO o GASTO.");
-    const account = accountMap.get(normalize(textValue(mappedValues.account)));
-    if (!account) messages.push("La cuenta no existe en este usuario.");
-    const category = kind
-      ? categoryMap.get(
-          `${kind}:${normalize(textValue(mappedValues.category))}`,
-        )
-      : undefined;
-    if (!category)
-      messages.push("La categoría no existe o no corresponde al tipo.");
-    const description = textValue(mappedValues.description);
-    if (!description || description.length > 160)
-      messages.push(
-        "La descripción es obligatoria y admite máximo 160 caracteres.",
-      );
-    const amount =
-      typeof mappedValues.amount === "number"
-        ? mappedValues.amount
-        : Number(textValue(mappedValues.amount));
-    if (!Number.isFinite(amount) || amount <= 0)
-      messages.push("El monto debe ser un número mayor que cero.");
-    const note = textValue(mappedValues.note);
-    if (note.length > 500)
-      messages.push("La nota admite máximo 500 caracteres.");
-    if (messages.length) {
-      errors.push({ row: rowNumber, messages });
+  if (!accounts.length)
+    throw new Error("Crea al menos una cuenta antes de importar movimientos.");
+  const { bytes, workbook } = await loadFile(file),
+    fileHash = await sha256(bytes),
+    rows: ExcelImportRow[] = [],
+    errors: ExcelRowError[] = [],
+    sheets: SheetImportSummary[] = [],
+    ignoredSheets: string[] = [];
+  let scannedRows = 0;
+  for (const sheet of workbook.worksheets.filter(
+    (item) => item.state === "visible",
+  )) {
+    const header = sheetHeader(sheet);
+    if (!header) {
+      ignoredSheets.push(sheet.name);
       continue;
     }
-    rows.push({
-      kind: kind!,
-      account_id: account!.id,
-      category_id: category!.id,
-      amount,
-      description,
-      occurred_on: occurredOn!,
-      note: note || null,
-      source_import_id: `excel:${fileHash.slice(0, 32)}:${rowNumber}`,
-      source_row: rowNumber,
+    const standard = standardColumns(header.cells),
+      split = splitColumns(header.cells);
+    const isStandard = Boolean(
+      standard.date && standard.type && standard.amount,
+    );
+    const isSplit = Boolean(
+      (split.date || (split.month && split.day)) &&
+      (split.incomes.length || split.expense),
+    );
+    if (!isStandard && !isSplit) {
+      ignoredSheets.push(sheet.name);
+      continue;
+    }
+    const beforeRows = rows.length,
+      beforeErrors = errors.length,
+      fallbackYear = inferredYear(file.name, sheet.name);
+    let carriedYear = fallbackYear,
+      carriedMonth = "",
+      carriedDay = "";
+    for (
+      let rowNumber = header.row + 1;
+      rowNumber <= sheet.actualRowCount;
+      rowNumber += 1
+    ) {
+      scannedRows += 1;
+      if (scannedRows > MAX_ROWS)
+        throw new Error(
+          `El libro supera el máximo de ${MAX_ROWS} filas de datos.`,
+        );
+      const row = sheet.getRow(rowNumber),
+        value = (column: number) =>
+          column ? rawValue(row.getCell(column)) : null;
+      if (isStandard) {
+        const amount = numberValue(value(standard.amount));
+        if (amount === null && !textValue(value(standard.description)))
+          continue;
+        const messages: string[] = [],
+          occurredOn = dateToIso(value(standard.date)),
+          type = normalize(textValue(value(standard.type)));
+        const kind = /INGRESO|INCOME|ENTRADA/.test(type)
+          ? "income"
+          : /GASTO|EGRESO|EXPENSE|SALIDA/.test(type)
+            ? "expense"
+            : null;
+        const account = resolveAccount(
+          textValue(value(standard.account)),
+          accounts,
+          defaultAccountId,
+        );
+        const category = kind
+          ? resolveCategory(
+              kind,
+              textValue(value(standard.category)),
+              sheet.name,
+              categories,
+            )
+          : undefined;
+        const description =
+            textValue(value(standard.description)) ||
+            `${sheet.name} · fila ${rowNumber}`,
+          note = textValue(value(standard.note));
+        if (!occurredOn) messages.push("Fecha no válida.");
+        if (!kind) messages.push("Tipo no reconocido.");
+        if (amount === null || amount <= 0) messages.push("Monto no válido.");
+        if (!category) messages.push("No hay una categoría compatible.");
+        if (messages.length) {
+          errors.push({ sheet: sheet.name, row: rowNumber, messages });
+          continue;
+        }
+        rows.push({
+          kind: kind!,
+          account_id: account.id,
+          category_id: category!.id,
+          amount: amount!,
+          description: description.slice(0, 160),
+          note: note.slice(0, 500) || null,
+          occurred_on: occurredOn!,
+          source_import_id: `excel:${fileHash.slice(0, 24)}:${normalize(sheet.name)}:${rowNumber}:${kind}`,
+          source_row: rowNumber,
+          source_sheet: sheet.name,
+        });
+        continue;
+      }
+      const yearText = textValue(value(split.year));
+      if (/^20\d{2}$/.test(yearText)) carriedYear = yearText;
+      const monthText = textValue(value(split.month));
+      if (monthText) carriedMonth = monthText;
+      const dayText = textValue(value(split.day));
+      if (dayText) carriedDay = dayText;
+      const occurredOn = split.date
+        ? dateToIso(value(split.date))
+        : splitDate(carriedYear, carriedMonth, carriedDay);
+      const incomeAmounts = split.incomes
+        .map((column) => numberValue(value(column)))
+        .filter((amount): amount is number => amount !== null);
+      const records = [
+        {
+          kind: "income" as const,
+          amount: incomeAmounts.length
+            ? incomeAmounts.reduce((sum, amount) => sum + amount, 0)
+            : null,
+          sourceCategory: textValue(value(split.incomeCategory)),
+          description: textValue(value(split.incomeDescription)),
+        },
+        {
+          kind: "expense" as const,
+          amount: numberValue(value(split.expense)),
+          sourceCategory: textValue(value(split.expenseCategory)),
+          description: textValue(value(split.expenseDescription)),
+        },
+      ].filter((record) => record.amount !== null && record.amount !== 0);
+      if (!records.length) continue;
+      for (const record of records) {
+        const messages: string[] = [];
+        if (!occurredOn)
+          messages.push("No pudimos construir la fecha con año, mes y día.");
+        if (record.amount! < 0)
+          messages.push("El monto no puede ser negativo.");
+        const account = resolveAccount("", accounts, defaultAccountId),
+          category = resolveCategory(
+            record.kind,
+            record.sourceCategory,
+            sheet.name,
+            categories,
+          );
+        if (!category) messages.push("No hay una categoría compatible.");
+        if (messages.length) {
+          errors.push({ sheet: sheet.name, row: rowNumber, messages });
+          continue;
+        }
+        const description =
+          record.description ||
+          record.sourceCategory ||
+          `${sheet.name} · fila ${rowNumber}`;
+        rows.push({
+          kind: record.kind,
+          account_id: account.id,
+          category_id: category!.id,
+          amount: record.amount!,
+          description: description.slice(0, 160),
+          note: `Importado de ${sheet.name}. Categoría original: ${record.sourceCategory || "sin categoría"}`.slice(
+            0,
+            500,
+          ),
+          occurred_on: occurredOn!,
+          source_import_id: `excel:${fileHash.slice(0, 24)}:${normalize(sheet.name)}:${rowNumber}:${record.kind}`,
+          source_row: rowNumber,
+          source_sheet: sheet.name,
+        });
+      }
+    }
+    sheets.push({
+      sheet: sheet.name,
+      headerRow: header.row,
+      mode: isStandard ? "standard" : "income-expense",
+      imported: rows.length - beforeRows,
+      rejected: errors.length - beforeErrors,
+      columns: header.cells.map((cell) => cell.text),
     });
   }
+  if (!sheets.length)
+    throw new Error(
+      "Ninguna hoja contiene columnas financieras compatibles. Buscamos fechas o año/mes/día junto con ingresos, egresos o monto.",
+    );
   if (!rows.length && !errors.length)
-    throw new Error("El archivo no contiene movimientos para importar.");
+    throw new Error(
+      "Las hojas compatibles no contienen movimientos con valores.",
+    );
   return {
     fileName: file.name,
     fileHash,
     totalRows: rows.length + errors.length,
     rows,
     errors,
+    sheets,
+    ignoredSheets,
   };
 }

@@ -59,7 +59,7 @@ import {
 import {
   inspectExcelModel,
   MODEL_FIELDS,
-  validateExcelWithModel,
+  validateExcelWorkbook,
 } from "./lib/excel";
 import type {
   ExcelImportRow,
@@ -1181,15 +1181,23 @@ function ExcelModule({
   const [error, setError] = useState(""),
     [result, setResult] = useState(""),
     [busy, setBusy] = useState(false);
+  const [defaultAccountId, setDefaultAccountId] = useState(
+    accounts[0]?.id || "",
+  );
   async function chooseImport(file?: File) {
-    if (!file || !model) return;
+    if (!file) return;
     setBusy(true);
     setError("");
     setResult("");
     setValidation(null);
     try {
       setValidation(
-        await validateExcelWithModel(file, model, accounts, categories),
+        await validateExcelWorkbook(
+          file,
+          accounts,
+          categories,
+          defaultAccountId,
+        ),
       );
     } catch (reason) {
       setError(
@@ -1225,15 +1233,6 @@ function ExcelModule({
   }
   async function confirmModel() {
     if (!inspection || !mapping) return;
-    const missing = MODEL_FIELDS.filter(
-      (field) => field.required && !mapping[field.key],
-    );
-    if (missing.length) {
-      setError(
-        `Falta relacionar: ${missing.map((item) => item.label).join(", ")}.`,
-      );
-      return;
-    }
     setBusy(true);
     setError("");
     try {
@@ -1245,7 +1244,7 @@ function ExcelModule({
         mapping,
       });
       setResult(
-        "El modelo quedó activo. Desde ahora solo se aceptarán archivos con esta estructura.",
+        "La referencia quedó guardada. El importador seguirá revisando automáticamente todas las hojas y sus columnas compatibles.",
       );
       setInspection(null);
     } catch (reason) {
@@ -1259,8 +1258,7 @@ function ExcelModule({
     }
   }
   async function confirmImport() {
-    if (!validation || validation.errors.length || !validation.rows.length)
-      return;
+    if (!validation || !validation.rows.length) return;
     setBusy(true);
     setError("");
     try {
@@ -1285,10 +1283,11 @@ function ExcelModule({
       <section className="excel-hero">
         <div>
           <p className="eyebrow">EXCEL BAJO TUS REGLAS</p>
-          <h3>Un modelo, una estructura segura</h3>
+          <h3>Un libro completo, una vista simple</h3>
           <p>
-            La aplicación lee el archivo que el propietario define como modelo.
-            No genera ni descarga plantillas, copias o formatos oficiales.
+            Recorremos todas las hojas, encontramos sus columnas financieras y
+            reunimos los movimientos compatibles sin alterar el archivo
+            original.
           </p>
         </div>
         <div className="excel-hero-icon">
@@ -1302,13 +1301,25 @@ function ExcelModule({
           </span>
           <div>
             <p className="eyebrow">IMPORTAR MOVIMIENTOS</p>
-            <h4>Validar contra el modelo</h4>
+            <h4>Analizar todas las hojas</h4>
             <p>
-              {model
-                ? `Se exige la hoja “${model.sheet_name}” y sus ${model.headers.length} columnas.`
-                : "El propietario debe definir primero un modelo."}
+              Reconoce tanto Fecha/Tipo/Monto como libros separados en Ingresos
+              y Egresos.
             </p>
           </div>
+          <label className="excel-account-choice">
+            Cuenta si la hoja no la indica
+            <select
+              value={defaultAccountId}
+              onChange={(event) => setDefaultAccountId(event.target.value)}
+            >
+              {accounts.map((account) => (
+                <option key={account.id} value={account.id}>
+                  {account.name}
+                </option>
+              ))}
+            </select>
+          </label>
           <input
             ref={importRef}
             hidden
@@ -1317,7 +1328,7 @@ function ExcelModule({
             onChange={(event) => void chooseImport(event.target.files?.[0])}
           />
           <button
-            disabled={busy || !model}
+            disabled={busy || !defaultAccountId}
             onClick={() => importRef.current?.click()}
           >
             <Upload size={18} /> {busy ? "Revisando…" : "Seleccionar Excel"}
@@ -1326,8 +1337,8 @@ function ExcelModule({
         <section className="excel-model-card">
           <div className="model-card-head">
             <div>
-              <p className="eyebrow">MODELO ACTIVO</p>
-              <h4>{model?.name || "Aún no definido"}</h4>
+              <p className="eyebrow">REFERENCIA DEL PROPIETARIO</p>
+              <h4>{model?.name || "Referencia opcional"}</h4>
             </div>
             <span className={`role-badge ${isOwner ? "owner" : ""}`}>
               <LockKeyhole size={14} />{" "}
@@ -1338,7 +1349,7 @@ function ExcelModule({
             <>
               <div className="model-meta">
                 <span>
-                  Hoja <b>{model.sheet_name}</b>
+                  Hoja de referencia <b>{model.sheet_name}</b>
                 </span>
                 <span>
                   Encabezado <b>fila {model.header_row}</b>
@@ -1365,13 +1376,13 @@ function ExcelModule({
                 disabled={busy}
                 onClick={() => modelRef.current?.click()}
               >
-                <FileCheck2 size={18} /> Cargar Excel como nuevo modelo
+                <FileCheck2 size={18} /> Cargar Excel como referencia
               </button>
             </>
           ) : (
             <p className="model-locked-copy">
-              Puedes importar movimientos, pero no alterar la estructura
-              definida por el propietario.
+              Puedes importar todas las hojas. Solo el propietario cambia la
+              referencia visual de columnas.
             </p>
           )}
         </section>
@@ -1380,7 +1391,7 @@ function ExcelModule({
         <section className="model-editor">
           <div className="section-heading">
             <div>
-              <p className="eyebrow">NUEVO MODELO DETECTADO</p>
+              <p className="eyebrow">COLUMNAS DE REFERENCIA</p>
               <h3>{inspection.fileName}</h3>
             </div>
             <span className="schema-badge">
@@ -1388,9 +1399,9 @@ function ExcelModule({
             </span>
           </div>
           <p>
-            Encontramos la hoja <b>{inspection.sheetName}</b> y la fila de
-            encabezados <b>{inspection.headerRow}</b>. Relaciona cada dato con
-            una columna.
+            La mayor coincidencia está en <b>{inspection.sheetName}</b>, fila{" "}
+            <b>{inspection.headerRow}</b>. Esta relación es orientativa; al
+            importar se revisarán todas las hojas.
           </p>
           <div className="mapping-grid">
             {MODEL_FIELDS.map((field) => (
@@ -1427,7 +1438,7 @@ function ExcelModule({
               disabled={busy}
               onClick={() => void confirmModel()}
             >
-              <CheckCircle2 size={18} /> Activar este modelo
+              <CheckCircle2 size={18} /> Guardar referencia
             </button>
           </div>
         </section>
@@ -1467,20 +1478,47 @@ function ExcelModule({
               </span>
             </div>
           </div>
-          {validation.errors.length ? (
+          <div className="sheet-summary-grid">
+            {validation.sheets.map((sheet) => (
+              <div className="sheet-summary" key={sheet.sheet}>
+                <div>
+                  <FileSpreadsheet size={17} />
+                  <b>{sheet.sheet}</b>
+                </div>
+                <span>Encabezados en fila {sheet.headerRow}</span>
+                <small>
+                  {sheet.imported} movimientos ·{" "}
+                  {sheet.mode === "income-expense"
+                    ? "Ingresos/Egresos"
+                    : "Formato estándar"}
+                </small>
+              </div>
+            ))}
+          </div>
+          {validation.ignoredSheets.length > 0 && (
+            <p className="ignored-sheets">
+              Sin movimientos reconocibles:{" "}
+              {validation.ignoredSheets.join(", ")}.
+            </p>
+          )}
+          {validation.errors.length > 0 && (
             <div className="error-list">
               {validation.errors.slice(0, 20).map((item) => (
-                <div key={item.row}>
-                  <b>Fila {item.row}</b>
+                <div key={`${item.sheet}-${item.row}`}>
+                  <b>
+                    {item.sheet} · fila {item.row}
+                  </b>
                   <span>{item.messages.join(" ")}</span>
                 </div>
               ))}
             </div>
-          ) : (
+          )}
+          {validation.rows.length > 0 && (
             <div className="preview-table">
               <table>
                 <thead>
                   <tr>
+                    <th>Hoja</th>
                     <th>Fila</th>
                     <th>Fecha</th>
                     <th>Tipo</th>
@@ -1493,6 +1531,7 @@ function ExcelModule({
                 <tbody>
                   {validation.rows.slice(0, 10).map((row) => (
                     <tr key={row.source_import_id}>
+                      <td>{row.source_sheet}</td>
                       <td>{row.source_row}</td>
                       <td>{row.occurred_on}</td>
                       <td>{row.kind === "income" ? "Ingreso" : "Gasto"}</td>
@@ -1516,14 +1555,14 @@ function ExcelModule({
               </table>
             </div>
           )}
-          {!validation.errors.length && (
+          {validation.rows.length > 0 && (
             <button
               className="confirm-import"
               disabled={busy}
               onClick={() => void confirmImport()}
             >
               <CheckCircle2 size={18} /> Importar {validation.rows.length}{" "}
-              movimientos
+              movimientos válidos
             </button>
           )}
         </section>

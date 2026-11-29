@@ -1425,6 +1425,16 @@ select {
   opacity: 0.45;
   cursor: not-allowed;
 }
+.excel-account-choice {
+  display: grid;
+  gap: 7px;
+  color: #98a59f;
+  font-size: 13px;
+  font-weight: 700;
+}
+.excel-account-choice select {
+  width: 100%;
+}
 .excel-schema {
   padding: 24px;
   border: 1px solid #273341;
@@ -1543,6 +1553,42 @@ select {
   border: 1px solid #283442;
   border-radius: 15px;
 }
+.sheet-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.sheet-summary {
+  display: grid;
+  gap: 5px;
+  padding: 13px;
+  border: 1px solid #2a3744;
+  border-radius: 13px;
+  background: #0b121a;
+}
+.sheet-summary > div {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #dce4e0;
+}
+.sheet-summary > div svg {
+  color: #53e99b;
+}
+.sheet-summary span,
+.sheet-summary small {
+  color: #76838d;
+  font-size: 12px;
+}
+.sheet-summary small {
+  color: #53d998;
+}
+.ignored-sheets {
+  margin: 0 0 16px;
+  color: #7b8791;
+  font-size: 13px;
+}
 .preview-table table {
   width: 100%;
   border-collapse: collapse;
@@ -1587,7 +1633,7 @@ select {
 }
 .error-list > div {
   display: grid;
-  grid-template-columns: 80px 1fr;
+  grid-template-columns: minmax(140px, auto) 1fr;
   gap: 10px;
   padding: 11px 13px;
   border-radius: 11px;
@@ -1639,6 +1685,9 @@ select {
     text-align: center;
   }
   .error-list > div {
+    grid-template-columns: 1fr;
+  }
+  .sheet-summary-grid {
     grid-template-columns: 1fr;
   }
   .confirm-import {
