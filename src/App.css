@@ -808,6 +808,198 @@ select:focus {
   }
 }
 
+/* Daily reminder settings */
+.settings-layout {
+  display: grid;
+  gap: 18px;
+}
+.settings-intro {
+  max-width: 650px;
+  margin: 8px 0 22px;
+  line-height: 1.5;
+}
+.reminder-control-row,
+.reminder-time-row,
+.reminder-permission {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 17px 0;
+  border-bottom: 1px solid #27313e;
+}
+.reminder-control-row > div,
+.reminder-permission > div {
+  display: grid;
+  gap: 4px;
+}
+.reminder-control-row b,
+.reminder-time-row label,
+.reminder-permission span {
+  color: #dce4e0;
+  font-size: 14px;
+  font-weight: 800;
+}
+.reminder-control-row > div span,
+.reminder-permission b {
+  font-size: 12px;
+}
+.switch-control {
+  grid-template-columns: auto auto;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+}
+.switch-control input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.switch-control > span {
+  position: relative;
+  width: 47px;
+  height: 27px;
+  border: 1px solid #3b4653;
+  border-radius: 99px;
+  background: #222b36;
+  transition: 0.2s ease;
+}
+.switch-control > span::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: #8b9691;
+  transition: 0.2s ease;
+}
+.switch-control input:checked + span {
+  border-color: #3ce28b;
+  background: #173a2b;
+}
+.switch-control input:checked + span::after {
+  transform: translateX(20px);
+  background: #3ce28b;
+}
+.switch-control input:focus-visible + span {
+  outline: 3px solid color-mix(in srgb, var(--green) 55%, transparent);
+  outline-offset: 2px;
+}
+.switch-control em {
+  color: #8d9993;
+  font-size: 12px;
+  font-style: normal;
+}
+.reminder-time-row input {
+  width: 132px;
+  color-scheme: dark;
+}
+.reminder-time-row input:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.permission-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 9px 13px;
+  border: 1px solid #345847;
+  border-radius: 12px;
+  background: #15291f;
+  color: #5be99e;
+  font-weight: 800;
+  font-size: 12px;
+}
+.permission-button:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+.reminder-inline-warning {
+  margin: 14px 0 0;
+  padding: 11px 13px;
+  border: 1px solid #6b5322;
+  border-radius: 11px;
+  background: #2c2414;
+  color: #e6ca79;
+  font-size: 12px;
+}
+.reminder-limit-note {
+  margin: 14px 0 0;
+  color: #77848d;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.reminder-notice {
+  border-color: #316246;
+  background: #173325;
+  color: #8ceab4;
+}
+
+:root[data-theme="light"] .reminder-control-row,
+:root[data-theme="light"] .reminder-time-row,
+:root[data-theme="light"] .reminder-permission {
+  border-color: #e1e8e4;
+}
+:root[data-theme="light"] .reminder-control-row b,
+:root[data-theme="light"] .reminder-time-row label,
+:root[data-theme="light"] .reminder-permission span {
+  color: #35463e;
+}
+:root[data-theme="light"] .switch-control > span {
+  border-color: #c5d1cb;
+  background: #e4eae7;
+}
+:root[data-theme="light"] .switch-control input:checked + span {
+  border-color: #16895c;
+  background: #dff2e7;
+}
+:root[data-theme="light"] .switch-control input:checked + span::after {
+  background: #16895c;
+}
+:root[data-theme="light"] .reminder-time-row input {
+  color-scheme: light;
+}
+:root[data-theme="light"] .permission-button {
+  color: #0d7049;
+  background: #eef7f2;
+  border-color: #bdd8c8;
+}
+:root[data-theme="light"] .reminder-inline-warning {
+  color: #684f12;
+  background: #fff5d9;
+  border-color: #ead69b;
+}
+:root[data-theme="light"] .reminder-limit-note {
+  color: #63716a;
+}
+:root[data-theme="light"] .reminder-notice {
+  color: #175c3d;
+  background: #e4f5eb;
+  border-color: #acd2bd;
+}
+
+@media (max-width: 620px) {
+  .reminder-control-row,
+  .reminder-time-row,
+  .reminder-permission {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .switch-control {
+    align-self: flex-start;
+  }
+  .reminder-time-row input,
+  .permission-button {
+    width: 100%;
+  }
+}
+
 /* Financial cockpit theme */
 .app-shell {
   background:

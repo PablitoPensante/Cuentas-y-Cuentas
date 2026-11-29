@@ -4,6 +4,7 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   BarChart3,
+  Bell,
   CarFront,
   CheckCircle2,
   ChevronDown,
@@ -65,6 +66,10 @@ import { validateExcelWorkbook } from "./lib/excel";
 import type { ExcelImportRow, ExcelValidationResult } from "./lib/excel";
 import { MoneyInput } from "./components/MoneyInput";
 import { MAX_COP_AMOUNT } from "./lib/money";
+import {
+  useDailyReminder,
+  type DailyReminderController,
+} from "./hooks/useDailyReminder";
 
 type Screen = "inicio" | "movimientos" | "cuentas" | "excel" | "ajustes";
 type Theme = "light" | "dark";
@@ -303,6 +308,7 @@ function App() {
       useState<FinancialGoal | null>(null),
     [goalHistoryModal, setGoalHistoryModal] =
       useState<FinancialGoal | null>(null);
+  const dailyReminder = useDailyReminder(profile?.id ?? null);
   const authUserIdRef = useRef<string | null>(null);
   const receiptLoadRequestRef = useRef(0);
   useEffect(() => {
@@ -775,6 +781,20 @@ function App() {
             </button>
           </div>
         )}
+        {dailyReminder.notice && (
+          <div className="global-notice reminder-notice" role="status">
+            <Bell size={18} />
+            <span>{dailyReminder.notice}</span>
+            <button
+              type="button"
+              className="icon-button"
+              onClick={dailyReminder.dismissNotice}
+              aria-label="Cerrar recordatorio"
+            >
+              <X size={17} />
+            </button>
+          </div>
+        )}
         {screen === "inicio" && (
           <Dashboard
             totals={totals}
@@ -825,6 +845,7 @@ function App() {
             demoMode={demoMode}
             profile={profile}
             model={excelModel}
+            reminder={dailyReminder}
           />
         )}
       </main>
@@ -1432,46 +1453,139 @@ function SettingsScreen({
   demoMode,
   profile,
   model,
+  reminder,
 }: {
   demoMode: boolean;
   profile: UserProfile | null;
   model: ExcelModel | null;
+  reminder: DailyReminderController;
 }) {
+  const permissionLabel =
+    reminder.permission === "granted"
+      ? "Permitidas"
+      : reminder.permission === "denied"
+        ? "Bloqueadas"
+        : reminder.permission === "unsupported"
+          ? "No compatibles"
+          : "Sin solicitar";
   return (
-    <section className="card full-card settings-card">
-      <p className="eyebrow">CONFIGURACIÓN</p>
-      <h3>Estado de la aplicación</h3>
-      <div className="setting-row">
-        <span>Base de datos</span>
-        <b className={demoMode ? "status-pending" : "status-ok"}>
-          {demoMode ? "Modo local" : "Supabase conectado"}
-        </b>
-      </div>
-      <div className="setting-row">
-        <span>Perfil</span>
-        <b>
-          {profile?.role === "owner" ? "Propietario" : "Usuario independiente"}
-        </b>
-      </div>
-      <div className="setting-row">
-        <span>Moneda</span>
-        <b>Peso colombiano (COP)</b>
-      </div>
-      <div className="setting-row">
-        <span>Separación de datos</span>
-        <b className="status-ok">Protegida por usuario</b>
-      </div>
-      <div className="setting-row">
-        <span>Modelo Excel</span>
-        <b className={model ? "status-ok" : "status-pending"}>
-          {model ? model.name : "Sin configurar"}
-        </b>
-      </div>
-      <div className="setting-row">
-        <span>Descarga de plantillas o copias</span>
-        <b>Desactivada</b>
-      </div>
-    </section>
+    <div className="settings-layout">
+      <section className="card full-card settings-card">
+        <p className="eyebrow">CONFIGURACIÓN</p>
+        <h3>Recordatorio diario</h3>
+        <p className="muted settings-intro">
+          Te recuerda revisar tus movimientos mientras la aplicación esté
+          abierta o cuando regreses a ella.
+        </p>
+        <div className="reminder-control-row">
+          <div>
+            <b>Recordar todos los días</b>
+            <span>Un aviso máximo por día en este dispositivo.</span>
+          </div>
+          <label className="switch-control">
+            <input
+              type="checkbox"
+              aria-label="Activar recordatorio diario"
+              checked={reminder.enabled}
+              onChange={(event) => reminder.setEnabled(event.target.checked)}
+            />
+            <span aria-hidden="true" />
+            <em>{reminder.enabled ? "Activado" : "Desactivado"}</em>
+          </label>
+        </div>
+        <div className="reminder-time-row">
+          <label htmlFor="daily-reminder-time">Hora local</label>
+          <input
+            id="daily-reminder-time"
+            type="time"
+            value={reminder.hour}
+            onChange={(event) => reminder.setHour(event.target.value)}
+            disabled={!reminder.enabled}
+          />
+        </div>
+        <div className="reminder-permission">
+          <div>
+            <span>Permiso del navegador</span>
+            <b
+              className={
+                reminder.permission === "granted"
+                  ? "status-ok"
+                  : "status-pending"
+              }
+            >
+              {permissionLabel}
+            </b>
+          </div>
+          <button
+            type="button"
+            className="permission-button"
+            onClick={() => void reminder.requestPermission()}
+            disabled={
+              reminder.permission === "unsupported" ||
+              reminder.permission === "granted"
+            }
+          >
+            <Bell size={16} />
+            {reminder.permission === "granted"
+              ? "Notificaciones permitidas"
+              : "Permitir notificaciones"}
+          </button>
+        </div>
+        {reminder.permission === "denied" && (
+          <p className="reminder-inline-warning">
+            Las notificaciones están bloqueadas. Mostraremos el recordatorio
+            dentro de la aplicación.
+          </p>
+        )}
+        {reminder.permission === "unsupported" && (
+          <p className="reminder-inline-warning">
+            Este navegador no admite notificaciones. Mostraremos el recordatorio
+            dentro de la aplicación.
+          </p>
+        )}
+        <p className="reminder-limit-note">
+          No funciona con el navegador completamente cerrado y no se solicitará
+          permiso sin que pulses el botón.
+        </p>
+      </section>
+
+      <section className="card full-card settings-card">
+        <p className="eyebrow">ESTADO</p>
+        <h3>Estado de la aplicación</h3>
+        <div className="setting-row">
+          <span>Base de datos</span>
+          <b className={demoMode ? "status-pending" : "status-ok"}>
+            {demoMode ? "Modo local" : "Supabase conectado"}
+          </b>
+        </div>
+        <div className="setting-row">
+          <span>Perfil</span>
+          <b>
+            {profile?.role === "owner"
+              ? "Propietario"
+              : "Usuario independiente"}
+          </b>
+        </div>
+        <div className="setting-row">
+          <span>Moneda</span>
+          <b>Peso colombiano (COP)</b>
+        </div>
+        <div className="setting-row">
+          <span>Separación de datos</span>
+          <b className="status-ok">Protegida por usuario</b>
+        </div>
+        <div className="setting-row">
+          <span>Modelo Excel</span>
+          <b className={model ? "status-ok" : "status-pending"}>
+            {model ? model.name : "Sin configurar"}
+          </b>
+        </div>
+        <div className="setting-row">
+          <span>Descarga de plantillas o copias</span>
+          <b>Desactivada</b>
+        </div>
+      </section>
+    </div>
   );
 }
 
