@@ -57,6 +57,11 @@ export type GoalEntry = {
   note: string | null;
   created_at: string;
 };
+export type SavingsAdjustment = {
+  goal_id: string;
+  total_amount: number;
+  occurred_on: string;
+};
 export type Transaction = {
   id: string;
   account_id: string;
@@ -68,5 +73,15 @@ export type Transaction = {
   occurred_on: string;
   created_at: string;
   source_import_id?: string | null;
+};
+export type TransactionReceipt = {
+  id: string;
+  user_id: string;
+  transaction_id: string;
+  storage_path: string;
+  original_name: string;
+  mime_type: "image/jpeg" | "image/png" | "image/webp";
+  size_bytes: number;
+  created_at: string;
 };
 export type NewTransaction = Omit<Transaction, "id" | "created_at">;

@@ -1425,57 +1425,10 @@ select {
   opacity: 0.45;
   cursor: not-allowed;
 }
-.excel-account-choice {
-  display: grid;
-  gap: 7px;
-  color: #98a59f;
-  font-size: 13px;
-  font-weight: 700;
-}
-.excel-account-choice select {
+.excel-primary-action {
+  min-height: 240px;
+  max-width: 760px;
   width: 100%;
-}
-.excel-schema {
-  padding: 24px;
-  border: 1px solid #273341;
-  border-radius: 22px;
-  background: #101721;
-}
-.excel-schema .section-heading {
-  margin-bottom: 14px;
-}
-.schema-badge {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  color: #5ae89e;
-  background: #17372a;
-  border: 1px solid #285a43;
-  padding: 8px 11px;
-  border-radius: 99px;
-  font-size: 12px;
-  font-weight: 800;
-}
-.schema-columns {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.schema-columns span {
-  padding: 8px 11px;
-  border: 1px solid #35414e;
-  border-radius: 9px;
-  background: #0a1018;
-  color: #b8c3c8;
-  font:
-    700 12px ui-monospace,
-    Consolas,
-    monospace;
-}
-.excel-schema > p {
-  margin: 14px 0 0;
-  color: #7f8b96;
-  font-size: 13px;
 }
 .excel-message {
   display: flex;
@@ -1669,12 +1622,8 @@ select {
   .excel-hero-icon {
     display: none;
   }
-  .excel-schema,
   .excel-preview {
     padding: 18px;
-  }
-  .schema-badge {
-    display: none;
   }
   .preview-counts {
     display: grid;
@@ -1693,6 +1642,197 @@ select {
   .confirm-import {
     width: 100%;
     justify-content: center;
+  }
+}
+
+/* Transaction receipts */
+.global-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 18px;
+  padding: 12px 14px;
+  border: 1px solid #765d28;
+  border-radius: 14px;
+  background: #2d2514;
+  color: #f2d582;
+  font-size: 13px;
+}
+.global-notice span {
+  flex: 1;
+}
+.global-notice .icon-button {
+  flex: 0 0 auto;
+  color: inherit;
+}
+.receipt-fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 15px;
+  border: 1px solid #2b3745;
+  border-radius: 16px;
+  background: #0d141d;
+}
+.receipt-fieldset legend {
+  padding: 0 6px;
+  color: #dfe7e3;
+  font-size: 13px;
+  font-weight: 800;
+}
+.receipt-fieldset > p {
+  margin: 0 0 13px;
+  color: #84918a;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.receipt-fieldset > small {
+  display: block;
+  margin-top: 9px;
+  color: #74818b;
+  font-size: 11px;
+}
+.receipt-picker-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+.receipt-pick-button,
+.receipt-remove,
+.receipt-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid #344352;
+  border-radius: 11px;
+  background: #17222d;
+  color: #cbd5d0;
+  font-weight: 800;
+}
+.receipt-pick-button {
+  min-height: 42px;
+  padding: 9px 11px;
+  font-size: 12px;
+}
+.receipt-native-input {
+  display: none;
+}
+.receipt-preview {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 11px;
+}
+.receipt-preview img {
+  width: 58px;
+  height: 58px;
+  object-fit: cover;
+  border-radius: 11px;
+  background: #080d13;
+}
+.receipt-preview > div {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.receipt-preview b {
+  overflow: hidden;
+  color: #e5ece8;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.receipt-preview span {
+  color: #7e8b85;
+  font-size: 11px;
+}
+.receipt-remove {
+  padding: 8px 10px;
+  color: #ff9299;
+  font-size: 11px;
+}
+.receipt-error {
+  display: block;
+  margin-top: 9px;
+  color: #ff9299;
+  font-size: 12px;
+}
+.transaction-tail {
+  justify-items: end;
+  gap: 6px !important;
+}
+.receipt-action {
+  display: grid;
+  justify-items: end;
+  gap: 3px;
+}
+.receipt-button {
+  padding: 6px 8px;
+  color: #8fe8b6;
+  font-size: 10px;
+}
+.receipt-button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+.receipt-action > small {
+  color: #ff9299 !important;
+  font-size: 10px !important;
+}
+
+:root[data-theme="light"] .global-notice {
+  color: #694f0e;
+  background: #fff5d9;
+  border-color: #e8d08e;
+}
+:root[data-theme="light"] .receipt-fieldset {
+  background: #f7faf8;
+  border-color: #d4dfd9;
+}
+:root[data-theme="light"] .receipt-fieldset legend,
+:root[data-theme="light"] .receipt-preview b {
+  color: #27342f;
+}
+:root[data-theme="light"] .receipt-fieldset > p,
+:root[data-theme="light"] .receipt-fieldset > small,
+:root[data-theme="light"] .receipt-preview span {
+  color: #63716a;
+}
+:root[data-theme="light"] .receipt-pick-button,
+:root[data-theme="light"] .receipt-remove,
+:root[data-theme="light"] .receipt-button {
+  background: #fff;
+  border-color: #cddbd4;
+}
+:root[data-theme="light"] .receipt-pick-button {
+  color: #28523f;
+}
+:root[data-theme="light"] .receipt-button {
+  color: #0b754b;
+}
+
+@media (max-width: 520px) {
+  .receipt-picker-actions {
+    grid-template-columns: 1fr;
+  }
+  .receipt-preview {
+    grid-template-columns: 52px minmax(0, 1fr);
+  }
+  .receipt-preview img {
+    width: 52px;
+    height: 52px;
+  }
+  .receipt-remove {
+    grid-column: 1 / -1;
+  }
+  .transaction-row {
+    align-items: start;
+  }
+  .transaction-tail {
+    max-width: 118px;
+  }
+  .receipt-button {
+    padding: 6px;
   }
 }
 
@@ -1861,6 +2001,94 @@ select {
   background: var(--goal-color);
   color: #07110d;
   font-weight: 800;
+}
+.goal-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.goal-actions .goal-adjust {
+  border: 1px solid color-mix(in srgb, var(--goal-color) 55%, transparent);
+  background: transparent;
+  color: var(--goal-color);
+}
+.goal-actions .goal-history-trigger {
+  border: 1px solid #34414e;
+  background: #17212c;
+  color: #b7c2bd;
+}
+.goal-actions .goal-history-trigger.wide {
+  grid-column: 1 / -1;
+}
+.goal-history-modal {
+  width: min(680px, 94vw);
+}
+.goal-history-list {
+  display: grid;
+  gap: 10px;
+  max-height: min(58vh, 560px);
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.goal-history-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 14px;
+  border: 1px solid #293542;
+  border-radius: 15px;
+  background: #0b121a;
+}
+.goal-history-copy {
+  min-width: 0;
+}
+.goal-history-meta {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.goal-history-meta time {
+  color: #7d8991;
+  font-size: 12px;
+}
+.goal-entry-badge {
+  padding: 4px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+}
+.goal-entry-badge.contribution {
+  background: #143426;
+  color: #55e69b;
+}
+.goal-entry-badge.adjustment {
+  background: #342c19;
+  color: #f2c768;
+}
+.goal-history-copy p {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+  color: #aab5b9;
+  font-size: 13px;
+}
+.goal-history-row > strong {
+  flex: 0 0 auto;
+  font: 800 15px Manrope;
+}
+.goal-history-row > strong.positive {
+  color: #55e69b;
+}
+.goal-history-row > strong.negative {
+  color: #ff747d;
+}
+.adjustment-preview {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid #2b3845;
+  border-radius: 13px;
+  background: #0b121a;
+  color: #b9c5c0;
 }
 .goal-modal-summary {
   display: flex;
@@ -2119,120 +2347,8 @@ select {
 .account-form {
   margin-top: 24px;
 }
-.excel-control-grid {
-  display: grid;
-  grid-template-columns: 0.78fr 1.22fr;
-  gap: 16px;
-}
 .excel-action-card {
-  min-height: 300px;
-}
-.excel-model-card,
-.model-editor {
-  padding: 24px;
-  border: 1px solid #293644;
-  border-radius: 22px;
-  background: linear-gradient(145deg, #141c27, #0e141d);
-  box-shadow: 0 16px 45px #0004;
-}
-.model-card-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 15px;
-}
-.model-card-head h4 {
-  margin: 6px 0 0;
-  color: #eff5f2;
-  font: 800 22px Manrope;
-}
-.role-badge {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 10px;
-  border-radius: 99px;
-  background: #1c2530;
-  color: #91a0a8;
-  font-size: 11px;
-  font-weight: 800;
-}
-.role-badge.owner {
-  background: #17372a;
-  color: #59e89e;
-}
-.model-meta {
-  display: flex;
-  gap: 12px;
-  margin: 24px 0 15px;
-}
-.model-meta span {
-  padding: 9px 11px;
-  border-radius: 10px;
-  background: #0a1119;
-  color: #78858e;
-  font-size: 12px;
-}
-.model-meta b {
-  color: #cbd5d0;
-}
-.secondary-model-button {
-  margin-top: 22px;
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 12px;
-  border: 1px solid #345847;
-  border-radius: 13px;
-  background: #15291f;
-  color: #5be99e;
-  font-weight: 800;
-}
-.model-locked-copy {
-  color: #7f8b96;
-  font-size: 13px;
-  line-height: 1.5;
-}
-.model-editor > p {
-  color: #84918a;
-}
-.mapping-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 14px;
-  margin-top: 22px;
-}
-.mapping-grid label {
-  display: grid;
-  gap: 7px;
-  color: #aeb9b3;
-  font-size: 12px;
-  font-weight: 800;
-}
-.mapping-grid label i {
-  color: #5ce99f;
-  margin-left: 3px;
-}
-.mapping-grid select {
-  width: 100%;
-}
-.model-editor-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  margin-top: 20px;
-}
-.model-editor-actions .confirm-import {
-  margin: 0;
-}
-.ghost-button {
-  border: 1px solid #34414e;
-  border-radius: 12px;
-  background: transparent;
-  color: #a7b1b7;
-  padding: 11px 15px;
+  min-height: 240px;
 }
 .excel-message {
   margin-top: 0;
@@ -2241,8 +2357,7 @@ select {
   margin-top: 0;
 }
 @media (max-width: 980px) {
-  .accounts-detail-grid,
-  .excel-control-grid {
+  .accounts-detail-grid {
     grid-template-columns: 1fr;
   }
   .register-card {
@@ -2253,11 +2368,22 @@ select {
   }
 }
 @media (max-width: 620px) {
+  .goal-actions {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .goal-actions .goal-history-trigger.wide {
+    grid-column: auto;
+  }
+  .goal-history-row {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 10px;
+  }
   .profile-chip > span {
     display: none;
   }
-  .accounts-detail-grid,
-  .mapping-grid {
+  .accounts-detail-grid {
     grid-template-columns: 1fr;
   }
   .account-detail {
@@ -2271,12 +2397,6 @@ select {
   }
   .deactivate-confirm span {
     width: 100%;
-  }
-  .model-card-head {
-    flex-direction: column;
-  }
-  .model-meta {
-    flex-wrap: wrap;
   }
   .register-card {
     min-height: 230px;
@@ -2362,7 +2482,6 @@ select {
 :root[data-theme="light"] .goals-heading h3,
 :root[data-theme="light"] .goal-top h4,
 :root[data-theme="light"] .account-detail-head h4,
-:root[data-theme="light"] .model-card-head h4,
 :root[data-theme="light"] .modal h3,
 :root[data-theme="light"] .login-card h2,
 :root[data-theme="light"] .preview-heading h3 {
@@ -2384,8 +2503,6 @@ select {
 :root[data-theme="light"] .security-note,
 :root[data-theme="light"] .empty-state,
 :root[data-theme="light"] .ignored-sheets,
-:root[data-theme="light"] .model-locked-copy,
-:root[data-theme="light"] .model-editor > p,
 :root[data-theme="light"] .goals-heading > p {
   color: #687670;
 }
@@ -2407,9 +2524,6 @@ select {
 :root[data-theme="light"] .goal-card,
 :root[data-theme="light"] .goal-card.savings,
 :root[data-theme="light"] .account-detail,
-:root[data-theme="light"] .excel-model-card,
-:root[data-theme="light"] .model-editor,
-:root[data-theme="light"] .excel-schema,
 :root[data-theme="light"] .excel-preview,
 :root[data-theme="light"] .settings-card,
 :root[data-theme="light"] .modal {
@@ -2439,7 +2553,6 @@ select {
 :root[data-theme="light"] .goal-modal-summary b,
 :root[data-theme="light"] .goal-plan b,
 :root[data-theme="light"] .account-metrics b,
-:root[data-theme="light"] .model-meta b,
 :root[data-theme="light"] .sheet-summary > div,
 :root[data-theme="light"] .preview-table td {
   color: #27342f;
@@ -2455,22 +2568,12 @@ select {
 :root[data-theme="light"] .goal-modal-summary small,
 :root[data-theme="light"] .account-detail-head small,
 :root[data-theme="light"] .account-current-label,
-:root[data-theme="light"] .account-metrics span,
-:root[data-theme="light"] .model-meta span {
+:root[data-theme="light"] .account-metrics span {
   color: #5f6e67;
 }
 :root[data-theme="light"] .goal-progress b,
 :root[data-theme="light"] .setting-row b {
   color: #35463e;
-}
-:root[data-theme="light"] .schema-columns span {
-  color: #43534c;
-  background: #f1f5f2;
-  border-color: #dce5e0;
-}
-:root[data-theme="light"] .ghost-button {
-  color: #43534c;
-  border-color: #cdd9d3;
 }
 :root[data-theme="light"] input,
 :root[data-theme="light"] select,
@@ -2485,15 +2588,13 @@ select {
 :root[data-theme="light"] textarea::placeholder {
   color: #89958f;
 }
-:root[data-theme="light"] label,
-:root[data-theme="light"] .mapping-grid label {
+:root[data-theme="light"] label {
   color: #43534c;
 }
 :root[data-theme="light"] .kind-toggle,
 :root[data-theme="light"] .account-metrics > div,
 :root[data-theme="light"] .goal-plan,
 :root[data-theme="light"] .goal-modal-summary,
-:root[data-theme="light"] .model-meta span,
 :root[data-theme="light"] .sheet-summary,
 :root[data-theme="light"] .preview-counts span,
 :root[data-theme="light"] .preview-table th {
@@ -2514,11 +2615,19 @@ select {
 }
 :root[data-theme="light"] .goal-edit,
 :root[data-theme="light"] .account-actions button,
-:root[data-theme="light"] .modal-header .icon-button,
-:root[data-theme="light"] .role-badge {
+:root[data-theme="light"] .modal-header .icon-button {
   color: #5c6b65;
   background: #f1f5f2;
   border-color: #d6e0db;
+}
+:root[data-theme="light"] .goal-history-row,
+:root[data-theme="light"] .goal-actions .goal-history-trigger {
+  background: #f7faf8;
+  border-color: #dce5e0;
+}
+:root[data-theme="light"] .goal-history-copy p,
+:root[data-theme="light"] .goal-actions .goal-history-trigger {
+  color: #43534c;
 }
 :root[data-theme="light"] .excel-preview.ready {
   border-color: #7eb99b;

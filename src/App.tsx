@@ -9,9 +9,9 @@ import {
   ChevronDown,
   Eye,
   EyeOff,
-  FileCheck2,
   FileSpreadsheet,
   Gamepad2,
+  Image,
   Landmark,
   LockKeyhole,
   LogOut,
@@ -35,12 +35,12 @@ import { demoAccounts, demoCategories, demoTransactions } from "./data/demo";
 import type {
   Account,
   Category,
-  ExcelMapping,
   ExcelModel,
   FinancialGoal,
   GoalEntry,
   NewTransaction,
   Transaction,
+  TransactionReceipt,
   TransactionKind,
   UserProfile,
 } from "./types/finance";
@@ -49,29 +49,28 @@ import {
   addTransactions,
   addGoalEntry,
   createAccount,
+  createSignedReceiptUrl,
   deactivateAccount,
   ensureStarterData,
   loadActiveExcelModel,
   loadFinanceData,
   loadProfile,
-  saveExcelModel,
+  listTransactionReceipts,
+  setSavingsGoalTotal,
+  uploadTransactionReceipt,
   updateAccount,
   updateFinancialGoal,
 } from "./services/financeService";
-import {
-  inspectExcelModel,
-  MODEL_FIELDS,
-  validateExcelWorkbook,
-} from "./lib/excel";
-import type {
-  ExcelImportRow,
-  ExcelValidationResult,
-  InspectedExcelModel,
-} from "./lib/excel";
+import { validateExcelWorkbook } from "./lib/excel";
+import type { ExcelImportRow, ExcelValidationResult } from "./lib/excel";
+import { MoneyInput } from "./components/MoneyInput";
+import { MAX_COP_AMOUNT } from "./lib/money";
 
 type Screen = "inicio" | "movimientos" | "cuentas" | "excel" | "ajustes";
 type Theme = "light" | "dark";
 const THEME_STORAGE_KEY = "mis-cuentas-theme";
+const MAX_RECEIPT_SIZE_BYTES = 5 * 1024 * 1024;
+const RECEIPT_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 function getInitialTheme(): Theme {
   const savedTheme = localStorage.getItem(THEME_STORAGE_KEY);
@@ -88,6 +87,11 @@ const money = new Intl.NumberFormat("es-CO", {
 const shortDate = new Intl.DateTimeFormat("es-CO", {
   day: "numeric",
   month: "short",
+});
+const goalEntryDate = new Intl.DateTimeFormat("es-CO", {
+  day: "2-digit",
+  month: "short",
+  year: "numeric",
 });
 const appToday = new Date();
 const todayIso = appToday.toISOString().slice(0, 10);
@@ -280,6 +284,8 @@ function App() {
   const [accounts, setAccounts] = useState<Account[]>([]),
     [categories, setCategories] = useState<Category[]>([]),
     [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [receipts, setReceipts] = useState<TransactionReceipt[]>([]),
+    [globalNotice, setGlobalNotice] = useState("");
   const [profile, setProfile] = useState<UserProfile | null>(null),
     [excelModel, setExcelModel] = useState<ExcelModel | null>(null);
   const [goals, setGoals] = useState<FinancialGoal[]>([]),
@@ -292,8 +298,13 @@ function App() {
   const [goalEntryModal, setGoalEntryModal] = useState<FinancialGoal | null>(
       null,
     ),
-    [goalEditModal, setGoalEditModal] = useState<FinancialGoal | null>(null);
+    [goalEditModal, setGoalEditModal] = useState<FinancialGoal | null>(null),
+    [savingsAdjustModal, setSavingsAdjustModal] =
+      useState<FinancialGoal | null>(null),
+    [goalHistoryModal, setGoalHistoryModal] =
+      useState<FinancialGoal | null>(null);
   const authUserIdRef = useRef<string | null>(null);
+  const receiptLoadRequestRef = useRef(0);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.style.colorScheme = theme;
@@ -310,6 +321,7 @@ function App() {
       setAccounts([]);
       setCategories([]);
       setTransactions([]);
+      setReceipts([]);
       setGoals([]);
       setGoalEntries([]);
       setProfile(null);
@@ -397,6 +409,26 @@ function App() {
       active = false;
     };
   }, [authUserId]);
+  useEffect(() => {
+    if (!authUserId || demoMode) return;
+    let active = true;
+    const requestId = ++receiptLoadRequestRef.current;
+    listTransactionReceipts(transactions.map((item) => item.id))
+      .then((items) => {
+        if (
+          active &&
+          requestId === receiptLoadRequestRef.current &&
+          authUserIdRef.current === authUserId
+        )
+          setReceipts(items);
+      })
+      .catch((error: unknown) => {
+        console.error("No se pudieron cargar los comprobantes", error);
+      });
+    return () => {
+      active = false;
+    };
+  }, [authUserId, demoMode, transactions]);
   const totals = useMemo(() => {
     const income = transactions
       .filter((item) => item.kind === "income")
@@ -422,8 +454,8 @@ function App() {
         .includes(term),
     );
   }, [query, transactions, categories]);
-  async function saveTransaction(input: NewTransaction) {
-    if (demoMode)
+  async function saveTransaction(input: NewTransaction, receiptFile?: File) {
+    if (demoMode) {
       setTransactions((current) => [
         {
           ...input,
@@ -432,11 +464,49 @@ function App() {
         },
         ...current,
       ]);
-    else {
-      const created = await addTransaction(input);
-      setTransactions((current) => [created, ...current]);
+      setTransactionModalOpen(false);
+      return;
     }
-    setTransactionModalOpen(false);
+
+    const created = await addTransaction(input);
+    setTransactions((current) => [created, ...current]);
+    if (!receiptFile) {
+      setTransactionModalOpen(false);
+      return;
+    }
+
+    try {
+      const uploadedReceipt = await uploadTransactionReceipt(
+        created.id,
+        receiptFile,
+      );
+      receiptLoadRequestRef.current += 1;
+      setReceipts((current) => [
+        uploadedReceipt,
+        ...current.filter((item) => item.id !== uploadedReceipt.id),
+      ]);
+      try {
+        const requestId = ++receiptLoadRequestRef.current;
+        const updatedReceipts = await listTransactionReceipts([
+          ...transactions.map((item) => item.id),
+          created.id,
+        ]);
+        if (requestId === receiptLoadRequestRef.current)
+          setReceipts(updatedReceipts);
+      } catch (metadataError) {
+        console.error(
+          "El comprobante se subió, pero no se pudo refrescar su metadata",
+          metadataError,
+        );
+      }
+    } catch (error) {
+      console.error("No se pudo subir el comprobante", error);
+      setGlobalNotice(
+        "Movimiento guardado, pero el comprobante no pudo subirse",
+      );
+    } finally {
+      setTransactionModalOpen(false);
+    }
   }
   async function importExcelRows(rows: ExcelImportRow[]) {
     const inputs = rows.map(({ source_row: _sourceRow, ...item }) => item);
@@ -520,6 +590,43 @@ function App() {
     setGoalEntries((current) => [created, ...current]);
     setGoalEntryModal(null);
   }
+  async function saveSavingsTotal(
+    goal: FinancialGoal,
+    totalAmount: number,
+    occurredOn: string,
+  ) {
+    if (goal.kind !== "savings")
+      throw new Error("Solo se puede ajustar una meta de ahorro");
+    if (
+      !Number.isSafeInteger(totalAmount) ||
+      totalAmount < 0 ||
+      totalAmount > MAX_COP_AMOUNT
+    )
+      throw new Error("El total ahorrado no es válido");
+
+    const currentTotal = goalEntries
+      .filter((entry) => entry.goal_id === goal.id)
+      .reduce((sum, entry) => sum + entry.amount, 0);
+    const difference = totalAmount - currentTotal;
+    const created = demoMode
+      ? difference === 0
+        ? null
+        : {
+            id: crypto.randomUUID(),
+            goal_id: goal.id,
+            amount: difference,
+            occurred_on: occurredOn,
+            note: `Ajuste automático de ahorro: total anterior ${currentTotal}, nuevo total ${totalAmount}`,
+            created_at: new Date().toISOString(),
+          }
+      : await setSavingsGoalTotal({
+          goal_id: goal.id,
+          total_amount: totalAmount,
+          occurred_on: occurredOn,
+        });
+    if (created) setGoalEntries((current) => [created, ...current]);
+    setSavingsAdjustModal(null);
+  }
   async function saveGoalConfig(
     goal: FinancialGoal,
     input: Pick<
@@ -534,14 +641,6 @@ function App() {
       current.map((item) => (item.id === goal.id ? saved : item)),
     );
     setGoalEditModal(null);
-  }
-  async function storeExcelModel(
-    input: Omit<ExcelModel, "id" | "is_active" | "created_at">,
-  ) {
-    const saved: ExcelModel = demoMode
-      ? { ...input, id: crypto.randomUUID(), is_active: true }
-      : await saveExcelModel(input);
-    setExcelModel(saved);
   }
   async function signOut() {
     if (demoMode) {
@@ -662,6 +761,20 @@ function App() {
             activar los dos accesos privados.
           </div>
         )}
+        {globalNotice && (
+          <div className="global-notice" role="status">
+            <AlertTriangle size={18} />
+            <span>{globalNotice}</span>
+            <button
+              type="button"
+              className="icon-button"
+              onClick={() => setGlobalNotice("")}
+              aria-label="Cerrar aviso"
+            >
+              <X size={17} />
+            </button>
+          </div>
+        )}
         {screen === "inicio" && (
           <Dashboard
             totals={totals}
@@ -670,17 +783,21 @@ function App() {
             accounts={accounts}
             categories={categories}
             transactions={transactions}
+            receipts={receipts}
             goals={goals}
             goalEntries={goalEntries}
             onAdd={() => setTransactionModalOpen(true)}
             onGoalEntry={setGoalEntryModal}
             onGoalEdit={setGoalEditModal}
+            onSavingsAdjust={setSavingsAdjustModal}
+            onGoalHistory={setGoalHistoryModal}
             onSeeAll={() => setScreen("movimientos")}
           />
         )}
         {screen === "movimientos" && (
           <Movements
             transactions={filteredTransactions}
+            receipts={receipts}
             categories={categories}
             query={query}
             onQuery={setQuery}
@@ -701,9 +818,6 @@ function App() {
             accounts={accounts}
             categories={categories}
             onImport={importExcelRows}
-            isOwner={profile?.role === "owner"}
-            model={excelModel}
-            onSaveModel={storeExcelModel}
           />
         )}
         {screen === "ajustes" && (
@@ -774,6 +888,25 @@ function App() {
           goal={goalEditModal}
           onClose={() => setGoalEditModal(null)}
           onSave={saveGoalConfig}
+        />
+      )}
+      {savingsAdjustModal && (
+        <SavingsAdjustModal
+          goal={savingsAdjustModal}
+          currentTotal={goalEntries
+            .filter((entry) => entry.goal_id === savingsAdjustModal.id)
+            .reduce((sum, entry) => sum + entry.amount, 0)}
+          onClose={() => setSavingsAdjustModal(null)}
+          onSave={saveSavingsTotal}
+        />
+      )}
+      {goalHistoryModal && (
+        <GoalHistoryModal
+          goal={goalHistoryModal}
+          entries={goalEntries.filter(
+            (entry) => entry.goal_id === goalHistoryModal.id,
+          )}
+          onClose={() => setGoalHistoryModal(null)}
         />
       )}
     </div>
@@ -858,11 +991,14 @@ function Dashboard({
   accounts,
   categories,
   transactions,
+  receipts,
   goals,
   goalEntries,
   onAdd,
   onGoalEntry,
   onGoalEdit,
+  onSavingsAdjust,
+  onGoalHistory,
   onSeeAll,
 }: {
   totals: { income: number; expense: number; balance: number };
@@ -871,11 +1007,14 @@ function Dashboard({
   accounts: Account[];
   categories: Category[];
   transactions: Transaction[];
+  receipts: TransactionReceipt[];
   goals: FinancialGoal[];
   goalEntries: GoalEntry[];
   onAdd: () => void;
   onGoalEntry: (goal: FinancialGoal) => void;
   onGoalEdit: (goal: FinancialGoal) => void;
+  onSavingsAdjust: (goal: FinancialGoal) => void;
+  onGoalHistory: (goal: FinancialGoal) => void;
   onSeeAll: () => void;
 }) {
   const recent = transactions.slice(0, 5);
@@ -995,6 +1134,8 @@ function Dashboard({
         entries={goalEntries}
         onEntry={onGoalEntry}
         onEdit={onGoalEdit}
+        onSavingsAdjust={onSavingsAdjust}
+        onHistory={onGoalHistory}
       />
       <section className="card recent-card">
         <div className="section-heading">
@@ -1004,7 +1145,11 @@ function Dashboard({
           </div>
           <button onClick={onSeeAll}>Ver todos</button>
         </div>
-        <TransactionList transactions={recent} categories={categories} />
+        <TransactionList
+          transactions={recent}
+          categories={categories}
+          receipts={receipts}
+        />
       </section>
     </div>
   );
@@ -1015,11 +1160,15 @@ function GoalsPanel({
   entries,
   onEntry,
   onEdit,
+  onSavingsAdjust,
+  onHistory,
 }: {
   goals: FinancialGoal[];
   entries: GoalEntry[];
   onEntry: (goal: FinancialGoal) => void;
   onEdit: (goal: FinancialGoal) => void;
+  onSavingsAdjust: (goal: FinancialGoal) => void;
+  onHistory: (goal: FinancialGoal) => void;
 }) {
   return (
     <section className="goals-panel">
@@ -1035,7 +1184,10 @@ function GoalsPanel({
           const paid = entries
             .filter((entry) => entry.goal_id === goal.id)
             .reduce((sum, entry) => sum + entry.amount, 0);
-          const percentage = Math.min(100, (paid / goal.target_amount) * 100);
+          const percentage = Math.max(
+            0,
+            Math.min(100, (paid / goal.target_amount) * 100),
+          );
           const isInstallment = goal.kind === "installment";
           return (
             <article
@@ -1083,10 +1235,26 @@ function GoalsPanel({
                 </span>
                 <b>{money.format(goal.planned_amount)}</b>
               </div>
-              <button className="goal-register" onClick={() => onEntry(goal)}>
-                <Plus size={17} />{" "}
-                {isInstallment ? "Registrar cuota" : "Registrar ahorro"}
-              </button>
+              <div className="goal-actions">
+                <button className="goal-register" onClick={() => onEntry(goal)}>
+                  <Plus size={17} />{" "}
+                  {isInstallment ? "Registrar cuota" : "Registrar ahorro"}
+                </button>
+                {!isInstallment && (
+                  <button
+                    className="goal-register goal-adjust"
+                    onClick={() => onSavingsAdjust(goal)}
+                  >
+                    <Pencil size={16} /> Editar ahorro
+                  </button>
+                )}
+                <button
+                  className={`goal-register goal-history-trigger ${isInstallment ? "" : "wide"}`}
+                  onClick={() => onHistory(goal)}
+                >
+                  <Eye size={16} /> Ver movimientos
+                </button>
+              </div>
             </article>
           );
         })}
@@ -1097,12 +1265,14 @@ function GoalsPanel({
 
 function Movements({
   transactions,
+  receipts,
   categories,
   query,
   onQuery,
   onAdd,
 }: {
   transactions: Transaction[];
+  receipts: TransactionReceipt[];
   categories: Category[];
   query: string;
   onQuery: (value: string) => void;
@@ -1127,7 +1297,11 @@ function Movements({
           placeholder="Buscar por descripción o categoría"
         />
       </label>
-      <TransactionList transactions={transactions} categories={categories} />
+      <TransactionList
+        transactions={transactions}
+        categories={categories}
+        receipts={receipts}
+      />
     </section>
   );
 }
@@ -1305,32 +1479,18 @@ function ExcelModule({
   accounts,
   categories,
   onImport,
-  isOwner,
-  model,
-  onSaveModel,
 }: {
   accounts: Account[];
   categories: Category[];
   onImport: (rows: ExcelImportRow[]) => Promise<number>;
-  isOwner: boolean;
-  model: ExcelModel | null;
-  onSaveModel: (
-    input: Omit<ExcelModel, "id" | "is_active" | "created_at">,
-  ) => Promise<void>;
 }) {
-  const importRef = useRef<HTMLInputElement>(null),
-    modelRef = useRef<HTMLInputElement>(null);
+  const importRef = useRef<HTMLInputElement>(null);
   const [validation, setValidation] = useState<ExcelValidationResult | null>(
-      null,
-    ),
-    [inspection, setInspection] = useState<InspectedExcelModel | null>(null),
-    [mapping, setMapping] = useState<ExcelMapping | null>(null);
+    null,
+  );
   const [error, setError] = useState(""),
     [result, setResult] = useState(""),
     [busy, setBusy] = useState(false);
-  const [defaultAccountId, setDefaultAccountId] = useState(
-    accounts[0]?.id || "",
-  );
   async function chooseImport(file?: File) {
     if (!file) return;
     setBusy(true);
@@ -1338,14 +1498,7 @@ function ExcelModule({
     setResult("");
     setValidation(null);
     try {
-      setValidation(
-        await validateExcelWorkbook(
-          file,
-          accounts,
-          categories,
-          defaultAccountId,
-        ),
-      );
+      setValidation(await validateExcelWorkbook(file, accounts, categories));
     } catch (reason) {
       setError(
         reason instanceof Error
@@ -1355,53 +1508,6 @@ function ExcelModule({
     } finally {
       setBusy(false);
       if (importRef.current) importRef.current.value = "";
-    }
-  }
-  async function chooseModel(file?: File) {
-    if (!file || !isOwner) return;
-    setBusy(true);
-    setError("");
-    setResult("");
-    setInspection(null);
-    try {
-      const found = await inspectExcelModel(file);
-      setInspection(found);
-      setMapping(found.suggestedMapping);
-    } catch (reason) {
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : "No pudimos leer la estructura.",
-      );
-    } finally {
-      setBusy(false);
-      if (modelRef.current) modelRef.current.value = "";
-    }
-  }
-  async function confirmModel() {
-    if (!inspection || !mapping) return;
-    setBusy(true);
-    setError("");
-    try {
-      await onSaveModel({
-        name: inspection.fileName.replace(/\.xlsx$/i, ""),
-        sheet_name: inspection.sheetName,
-        header_row: inspection.headerRow,
-        headers: inspection.headers,
-        mapping,
-      });
-      setResult(
-        "La referencia quedó guardada. El importador seguirá revisando automáticamente todas las hojas y sus columnas compatibles.",
-      );
-      setInspection(null);
-    } catch (reason) {
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : "No pudimos guardar el modelo.",
-      );
-    } finally {
-      setBusy(false);
     }
   }
   async function confirmImport() {
@@ -1432,41 +1538,28 @@ function ExcelModule({
           <p className="eyebrow">EXCEL BAJO TUS REGLAS</p>
           <h3>Un libro completo, una vista simple</h3>
           <p>
-            Recorremos todas las hojas, encontramos sus columnas financieras y
-            reunimos los movimientos compatibles sin alterar el archivo
-            original.
+            Importa un archivo y revisa los movimientos encontrados antes de
+            guardarlos. El archivo original nunca se modifica ni se descarga
+            una copia.
           </p>
         </div>
         <div className="excel-hero-icon">
           <FileSpreadsheet />
         </div>
       </section>
-      <div className="excel-control-grid">
-        <section className="excel-action-card import-card">
+      <section className="excel-action-card import-card excel-primary-action">
           <span className="excel-card-icon">
             <Upload />
           </span>
           <div>
-            <p className="eyebrow">IMPORTAR MOVIMIENTOS</p>
-            <h4>Analizar todas las hojas</h4>
+            <p className="eyebrow">IMPORTACIÓN AUTOMÁTICA</p>
+            <h4>Importar Excel</h4>
             <p>
-              Reconoce tanto Fecha/Tipo/Monto como libros separados en Ingresos
-              y Egresos.
+              Detectamos hojas, encabezados y columnas equivalentes para
+              consolidar fechas, ingresos, gastos, cuentas, categorías y
+              descripciones.
             </p>
           </div>
-          <label className="excel-account-choice">
-            Cuenta si la hoja no la indica
-            <select
-              value={defaultAccountId}
-              onChange={(event) => setDefaultAccountId(event.target.value)}
-            >
-              {accounts.map((account) => (
-                <option key={account.id} value={account.id}>
-                  {account.name}
-                </option>
-              ))}
-            </select>
-          </label>
           <input
             ref={importRef}
             hidden
@@ -1475,121 +1568,12 @@ function ExcelModule({
             onChange={(event) => void chooseImport(event.target.files?.[0])}
           />
           <button
-            disabled={busy || !defaultAccountId}
+            disabled={busy || !accounts.length}
             onClick={() => importRef.current?.click()}
           >
-            <Upload size={18} /> {busy ? "Revisando…" : "Seleccionar Excel"}
+            <Upload size={18} /> {busy ? "Revisando…" : "Importar Excel"}
           </button>
-        </section>
-        <section className="excel-model-card">
-          <div className="model-card-head">
-            <div>
-              <p className="eyebrow">REFERENCIA DEL PROPIETARIO</p>
-              <h4>{model?.name || "Referencia opcional"}</h4>
-            </div>
-            <span className={`role-badge ${isOwner ? "owner" : ""}`}>
-              <LockKeyhole size={14} />{" "}
-              {isOwner ? "Solo tú lo cambias" : "Solo lectura"}
-            </span>
-          </div>
-          {model && (
-            <>
-              <div className="model-meta">
-                <span>
-                  Hoja de referencia <b>{model.sheet_name}</b>
-                </span>
-                <span>
-                  Encabezado <b>fila {model.header_row}</b>
-                </span>
-              </div>
-              <div className="schema-columns">
-                {model.headers.map((header) => (
-                  <span key={header}>{header}</span>
-                ))}
-              </div>
-            </>
-          )}
-          {isOwner ? (
-            <>
-              <input
-                ref={modelRef}
-                hidden
-                type="file"
-                accept=".xlsx"
-                onChange={(event) => void chooseModel(event.target.files?.[0])}
-              />
-              <button
-                className="secondary-model-button"
-                disabled={busy}
-                onClick={() => modelRef.current?.click()}
-              >
-                <FileCheck2 size={18} /> Cargar Excel como referencia
-              </button>
-            </>
-          ) : (
-            <p className="model-locked-copy">
-              Puedes importar todas las hojas. Solo el propietario cambia la
-              referencia visual de columnas.
-            </p>
-          )}
-        </section>
-      </div>
-      {inspection && mapping && (
-        <section className="model-editor">
-          <div className="section-heading">
-            <div>
-              <p className="eyebrow">COLUMNAS DE REFERENCIA</p>
-              <h3>{inspection.fileName}</h3>
-            </div>
-            <span className="schema-badge">
-              <CheckCircle2 size={15} /> {inspection.headers.length} columnas
-            </span>
-          </div>
-          <p>
-            La mayor coincidencia está en <b>{inspection.sheetName}</b>, fila{" "}
-            <b>{inspection.headerRow}</b>. Esta relación es orientativa; al
-            importar se revisarán todas las hojas.
-          </p>
-          <div className="mapping-grid">
-            {MODEL_FIELDS.map((field) => (
-              <label key={field.key}>
-                {field.label}
-                {field.required && <i>*</i>}
-                <select
-                  value={mapping[field.key]}
-                  onChange={(event) =>
-                    setMapping({ ...mapping, [field.key]: event.target.value })
-                  }
-                >
-                  <option value="">
-                    {field.required ? "Seleccionar columna" : "Sin columna"}
-                  </option>
-                  {inspection.headers.map((header) => (
-                    <option key={header} value={header}>
-                      {header}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ))}
-          </div>
-          <div className="model-editor-actions">
-            <button
-              className="ghost-button"
-              onClick={() => setInspection(null)}
-            >
-              Cancelar
-            </button>
-            <button
-              className="confirm-import"
-              disabled={busy}
-              onClick={() => void confirmModel()}
-            >
-              <CheckCircle2 size={18} /> Guardar referencia
-            </button>
-          </div>
-        </section>
-      )}
+      </section>
       {error && (
         <div className="excel-message error">
           <AlertTriangle />
@@ -1750,9 +1734,11 @@ function AccountRow({
 function TransactionList({
   transactions,
   categories,
+  receipts,
 }: {
   transactions: Transaction[];
   categories: Category[];
+  receipts: TransactionReceipt[];
 }) {
   if (!transactions.length)
     return (
@@ -1763,6 +1749,9 @@ function TransactionList({
       {transactions.map((item) => {
         const category = categories.find(
           (value) => value.id === item.category_id,
+        );
+        const receipt = receipts.find(
+          (value) => value.transaction_id === item.id,
         );
         return (
           <div className="transaction-row" key={item.id}>
@@ -1782,14 +1771,55 @@ function TransactionList({
                 {shortDate.format(toDate(item.occurred_on))}
               </small>
             </div>
-            <strong className={item.kind}>
-              {item.kind === "income" ? "+" : "-"}
-              {money.format(item.amount)}
-            </strong>
+            <div className="transaction-tail">
+              <strong className={item.kind}>
+                {item.kind === "income" ? "+" : "-"}
+                {money.format(item.amount)}
+              </strong>
+              {receipt && <ReceiptButton receipt={receipt} />}
+            </div>
           </div>
         );
       })}
     </div>
+  );
+}
+
+function ReceiptButton({ receipt }: { receipt: TransactionReceipt }) {
+  const [loading, setLoading] = useState(false),
+    [error, setError] = useState("");
+
+  async function openReceipt() {
+    setLoading(true);
+    setError("");
+    try {
+      const url = await createSignedReceiptUrl(receipt.storage_path);
+      const link = document.createElement("a");
+      link.href = url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.click();
+    } catch (reason) {
+      console.error("No se pudo abrir el comprobante", reason);
+      setError("No se pudo abrir");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <span className="receipt-action">
+      <button
+        type="button"
+        className="receipt-button"
+        onClick={() => void openReceipt()}
+        disabled={loading}
+        aria-label={`Ver comprobante de ${receipt.original_name}`}
+      >
+        <Image size={14} /> {loading ? "Abriendo…" : "Comprobante"}
+      </button>
+      {error && <small role="alert">{error}</small>}
+    </span>
   );
 }
 function EmptyState({ text }: { text: string }) {
@@ -1810,36 +1840,81 @@ function TransactionModal({
   accounts: Account[];
   categories: Category[];
   onClose: () => void;
-  onSave: (input: NewTransaction) => Promise<void>;
+  onSave: (input: NewTransaction, receiptFile?: File) => Promise<void>;
 }) {
+  const cameraInputRef = useRef<HTMLInputElement>(null),
+    galleryInputRef = useRef<HTMLInputElement>(null),
+    previewUrlRef = useRef("");
   const [kind, setKind] = useState<TransactionKind>("expense"),
     [accountId, setAccountId] = useState(accounts[0]?.id || ""),
     [categoryId, setCategoryId] = useState("");
-  const [amount, setAmount] = useState(""),
+  const [amount, setAmount] = useState<number | null>(null),
     [description, setDescription] = useState(""),
     [date, setDate] = useState(todayIso),
     [note, setNote] = useState(""),
+    [receiptFile, setReceiptFile] = useState<File | null>(null),
+    [receiptPreview, setReceiptPreview] = useState(""),
+    [fileError, setFileError] = useState(""),
+    [submitError, setSubmitError] = useState(""),
     [busy, setBusy] = useState(false);
   useModalBehavior(onClose);
+  useEffect(() => {
+    return () => {
+      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+    };
+  }, []);
   const visibleCategories = categories.filter((item) => item.kind === kind);
   function chooseKind(value: TransactionKind) {
     setKind(value);
     setCategoryId("");
   }
+  function chooseReceipt(file?: File) {
+    setFileError("");
+    if (!file) return;
+    if (!RECEIPT_TYPES.includes(file.type)) {
+      setFileError("Usa una imagen JPG, PNG o WebP.");
+      return;
+    }
+    if (file.size <= 0 || file.size > MAX_RECEIPT_SIZE_BYTES) {
+      setFileError("El comprobante debe pesar máximo 5 MB.");
+      return;
+    }
+    if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+    previewUrlRef.current = URL.createObjectURL(file);
+    setReceiptPreview(previewUrlRef.current);
+    setReceiptFile(file);
+  }
+  function removeReceipt() {
+    if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+    previewUrlRef.current = "";
+    setReceiptPreview("");
+    setReceiptFile(null);
+    setFileError("");
+    if (cameraInputRef.current) cameraInputRef.current.value = "";
+    if (galleryInputRef.current) galleryInputRef.current.value = "";
+  }
   async function submit(event: React.FormEvent) {
     event.preventDefault();
+    if (amount === null || amount <= 0) return;
     setBusy(true);
+    setSubmitError("");
     try {
-      await onSave({
-        kind,
-        account_id: accountId,
-        category_id: categoryId || null,
-        amount: Number(amount),
-        description: description.trim(),
-        note: note.trim() || null,
-        occurred_on: date,
-        source_import_id: null,
-      });
+      await onSave(
+        {
+          kind,
+          account_id: accountId,
+          category_id: categoryId || null,
+          amount,
+          description: description.trim(),
+          note: note.trim() || null,
+          occurred_on: date,
+          source_import_id: null,
+        },
+        receiptFile || undefined,
+      );
+    } catch (reason) {
+      console.error("No se pudo guardar el movimiento", reason);
+      setSubmitError("No pudimos guardar el movimiento. Intenta de nuevo.");
     } finally {
       setBusy(false);
     }
@@ -1883,12 +1958,10 @@ function TransactionModal({
         <form className="transaction-form" onSubmit={submit}>
           <label>
             Monto
-            <input
-              type="number"
-              min="1"
-              step="1"
+            <MoneyInput
+              min={1}
               value={amount}
-              onChange={(event) => setAmount(event.target.value)}
+              onValueChange={setAmount}
               placeholder="$ 0"
               required
             />
@@ -1955,13 +2028,87 @@ function TransactionModal({
               onChange={(event) => setNote(event.target.value)}
             />
           </label>
-          <button className="primary-button" disabled={busy || !accountId}>
+          <fieldset className="receipt-fieldset">
+            <legend>Comprobante (opcional)</legend>
+            <p>
+              Adjunta una foto si quieres. Confirma tú mismo los datos antes de
+              guardar; la aplicación no los completa automáticamente.
+            </p>
+            {!receiptFile ? (
+              <div className="receipt-picker-actions">
+                <button
+                  type="button"
+                  className="receipt-pick-button"
+                  onClick={() => cameraInputRef.current?.click()}
+                >
+                  <Image size={17} /> Usar cámara
+                </button>
+                <button
+                  type="button"
+                  className="receipt-pick-button"
+                  onClick={() => galleryInputRef.current?.click()}
+                >
+                  <Upload size={17} /> Elegir de galería
+                </button>
+              </div>
+            ) : (
+              <div className="receipt-preview">
+                <img src={receiptPreview} alt="Vista previa del comprobante" />
+                <div>
+                  <b>{receiptFile.name}</b>
+                  <span>{formatFileSize(receiptFile.size)}</span>
+                </div>
+                <button
+                  type="button"
+                  className="receipt-remove"
+                  onClick={removeReceipt}
+                >
+                  <Trash2 size={15} /> Quitar
+                </button>
+              </div>
+            )}
+            <input
+              ref={cameraInputRef}
+              className="receipt-native-input"
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              capture="environment"
+              onChange={(event) => chooseReceipt(event.target.files?.[0])}
+            />
+            <input
+              ref={galleryInputRef}
+              className="receipt-native-input"
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={(event) => chooseReceipt(event.target.files?.[0])}
+            />
+            {fileError && (
+              <span className="receipt-error" role="alert">
+                {fileError}
+              </span>
+            )}
+            <small>JPG, PNG o WebP · máximo 5 MB</small>
+          </fieldset>
+          {submitError && (
+            <p className="form-error" role="alert">
+              {submitError}
+            </p>
+          )}
+          <button
+            className="primary-button"
+            disabled={busy || !accountId || amount === null || amount <= 0}
+          >
             {busy ? "Guardando…" : "Guardar movimiento"}
           </button>
         </form>
       </section>
     </div>
   );
+}
+
+function formatFileSize(bytes: number) {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function GoalEntryModal({
@@ -1975,7 +2122,9 @@ function GoalEntryModal({
     input: Pick<GoalEntry, "goal_id" | "amount" | "occurred_on" | "note">,
   ) => Promise<void>;
 }) {
-  const [amount, setAmount] = useState(String(goal.planned_amount || "")),
+  const [amount, setAmount] = useState<number | null>(
+      goal.planned_amount || null,
+    ),
     [date, setDate] = useState(todayIso),
     [note, setNote] = useState(""),
     [busy, setBusy] = useState(false);
@@ -1983,11 +2132,12 @@ function GoalEntryModal({
   const isInstallment = goal.kind === "installment";
   async function submit(event: React.FormEvent) {
     event.preventDefault();
+    if (amount === null || amount <= 0) return;
     setBusy(true);
     try {
       await onSave({
         goal_id: goal.id,
-        amount: Number(amount),
+        amount,
         occurred_on: date,
         note: note.trim() || null,
       });
@@ -2032,12 +2182,10 @@ function GoalEntryModal({
         <form className="transaction-form" onSubmit={submit}>
           <label>
             Monto
-            <input
-              type="number"
-              min="1"
-              step="1"
+            <MoneyInput
+              min={1}
               value={amount}
-              onChange={(event) => setAmount(event.target.value)}
+              onValueChange={setAmount}
               required
             />
           </label>
@@ -2063,13 +2211,214 @@ function GoalEntryModal({
           </label>
           <button
             className="primary-button"
-            disabled={busy || Number(amount) <= 0}
+            disabled={busy || amount === null || amount <= 0}
           >
             {busy
               ? "Guardando…"
               : isInstallment
                 ? "Guardar cuota"
                 : "Guardar ahorro"}
+          </button>
+        </form>
+      </section>
+    </div>
+  );
+}
+
+function GoalHistoryModal({
+  goal,
+  entries,
+  onClose,
+}: {
+  goal: FinancialGoal;
+  entries: GoalEntry[];
+  onClose: () => void;
+}) {
+  useModalBehavior(onClose);
+  const sortedEntries = [...entries].sort(
+    (left, right) =>
+      right.occurred_on.localeCompare(left.occurred_on) ||
+      right.created_at.localeCompare(left.created_at),
+  );
+  const isInstallment = goal.kind === "installment";
+
+  return (
+    <div className="modal-backdrop">
+      <section
+        className="modal goal-modal goal-history-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="goal-history-modal-title"
+      >
+        <div className="modal-header">
+          <div>
+            <p className="eyebrow">HISTORIAL DE LA META</p>
+            <h3 id="goal-history-modal-title">Movimientos · {goal.name}</h3>
+          </div>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={onClose}
+            aria-label="Cerrar historial"
+          >
+            <X />
+          </button>
+        </div>
+        {sortedEntries.length ? (
+          <div className="goal-history-list">
+            {sortedEntries.map((entry) => {
+              const isAdjustment =
+                entry.note?.startsWith("Ajuste automático de ahorro:") ||
+                entry.amount < 0;
+              return (
+                <article className="goal-history-row" key={entry.id}>
+                  <div className="goal-history-copy">
+                    <div className="goal-history-meta">
+                      <span
+                        className={`goal-entry-badge ${isAdjustment ? "adjustment" : "contribution"}`}
+                      >
+                        {isAdjustment
+                          ? "Ajuste manual"
+                          : isInstallment
+                            ? "Cuota"
+                            : "Aporte"}
+                      </span>
+                      <time dateTime={entry.occurred_on}>
+                        {goalEntryDate.format(toDate(entry.occurred_on))}
+                      </time>
+                    </div>
+                    <p>{entry.note || "Sin nota"}</p>
+                  </div>
+                  <strong
+                    className={entry.amount < 0 ? "negative" : "positive"}
+                  >
+                    {entry.amount < 0 ? "−" : "+"}
+                    {money.format(Math.abs(entry.amount))}
+                  </strong>
+                </article>
+              );
+            })}
+          </div>
+        ) : (
+          <EmptyState
+            text={
+              isInstallment
+                ? "Todavía no hay cuotas registradas en esta meta."
+                : "Todavía no hay aportes ni ajustes en esta meta."
+            }
+          />
+        )}
+      </section>
+    </div>
+  );
+}
+
+function SavingsAdjustModal({
+  goal,
+  currentTotal,
+  onClose,
+  onSave,
+}: {
+  goal: FinancialGoal;
+  currentTotal: number;
+  onClose: () => void;
+  onSave: (
+    goal: FinancialGoal,
+    totalAmount: number,
+    occurredOn: string,
+  ) => Promise<void>;
+}) {
+  const [total, setTotal] = useState<number | null>(currentTotal),
+    [date, setDate] = useState(todayIso),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  useModalBehavior(onClose);
+  const difference = total === null ? null : total - currentTotal;
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (total === null || total < 0 || total > MAX_COP_AMOUNT) return;
+    setBusy(true);
+    setError("");
+    try {
+      await onSave(goal, total, date);
+    } catch (reason) {
+      setError(
+        reason instanceof Error
+          ? reason.message
+          : "No pudimos guardar el ajuste de ahorro.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="modal-backdrop">
+      <section
+        className="modal goal-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="savings-adjust-modal-title"
+      >
+        <div className="modal-header">
+          <div>
+            <p className="eyebrow">AJUSTE CON HISTORIAL</p>
+            <h3 id="savings-adjust-modal-title">Editar ahorro · {goal.name}</h3>
+          </div>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={onClose}
+            aria-label="Cerrar modal"
+          >
+            <X />
+          </button>
+        </div>
+        <div className="goal-modal-summary">
+          <span>
+            <Gamepad2 />
+          </span>
+          <div>
+            <small>Total registrado actualmente</small>
+            <b>{money.format(currentTotal)}</b>
+          </div>
+        </div>
+        <form className="transaction-form" onSubmit={submit}>
+          <label>
+            Total ahorrado correcto
+            <MoneyInput
+              min={0}
+              value={total}
+              onValueChange={setTotal}
+              placeholder="$ 0"
+              required
+              autoFocus
+            />
+          </label>
+          <label>
+            Fecha del ajuste
+            <input
+              type="date"
+              value={date}
+              onChange={(event) => setDate(event.target.value)}
+              required
+            />
+          </label>
+          <p className="adjustment-preview">
+            {difference === null || difference === 0
+              ? "No hay diferencia por registrar."
+              : `${difference > 0 ? "Se sumará" : "Se restará"} ${money.format(Math.abs(difference))} mediante una entrada de ajuste.`}
+          </p>
+          <p className="muted">
+            El historial anterior se conserva; solo se añadirá la diferencia.
+          </p>
+          {error && <p className="form-error">{error}</p>}
+          <button
+            className="primary-button"
+            disabled={busy || total === null || total < 0}
+          >
+            {busy ? "Guardando…" : "Guardar ajuste"}
           </button>
         </form>
       </section>
@@ -2093,19 +2442,21 @@ function GoalEditModal({
   ) => Promise<void>;
 }) {
   const [name, setName] = useState(goal.name),
-    [target, setTarget] = useState(String(goal.target_amount)),
-    [planned, setPlanned] = useState(String(goal.planned_amount)),
+    [target, setTarget] = useState<number | null>(goal.target_amount),
+    [planned, setPlanned] = useState<number | null>(goal.planned_amount),
     [color, setColor] = useState(goal.color),
     [busy, setBusy] = useState(false);
   useModalBehavior(onClose);
   async function submit(event: React.FormEvent) {
     event.preventDefault();
+    if (target === null || target <= 0 || planned === null || planned < 0)
+      return;
     setBusy(true);
     try {
       await onSave(goal, {
         name: name.trim(),
-        target_amount: Number(target),
-        planned_amount: Number(planned),
+        target_amount: target,
+        planned_amount: planned,
         color,
       });
     } finally {
@@ -2150,12 +2501,10 @@ function GoalEditModal({
           </label>
           <label>
             Valor total de la meta
-            <input
-              type="number"
-              min="1"
-              step="1"
+            <MoneyInput
+              min={1}
               value={target}
-              onChange={(event) => setTarget(event.target.value)}
+              onValueChange={setTarget}
               required
             />
           </label>
@@ -2163,12 +2512,10 @@ function GoalEditModal({
             {goal.kind === "installment"
               ? "Valor normal de cada cuota"
               : "Ahorro sugerido por aporte"}
-            <input
-              type="number"
-              min="0"
-              step="1"
+            <MoneyInput
+              min={0}
               value={planned}
-              onChange={(event) => setPlanned(event.target.value)}
+              onValueChange={setPlanned}
               required
             />
           </label>
@@ -2183,7 +2530,13 @@ function GoalEditModal({
           </label>
           <button
             className="primary-button"
-            disabled={busy || Number(target) <= 0}
+            disabled={
+              busy ||
+              target === null ||
+              target <= 0 ||
+              planned === null ||
+              planned < 0
+            }
           >
             {busy ? "Guardando…" : "Guardar objetivo"}
           </button>
@@ -2207,16 +2560,19 @@ function AccountModal({
 }) {
   const [name, setName] = useState(account?.name || ""),
     [kind, setKind] = useState<Account["kind"]>(account?.kind || "bank"),
-    [opening, setOpening] = useState(String(account?.opening_balance ?? 0)),
+    [opening, setOpening] = useState<number | null>(
+      account?.opening_balance ?? 0,
+    ),
     [color, setColor] = useState(account?.color || "#3ce28b"),
     [busy, setBusy] = useState(false);
   useModalBehavior(onClose);
   async function submit(event: React.FormEvent) {
     event.preventDefault();
+    if (opening === null) return;
     setBusy(true);
     try {
       await onSave(
-        { name: name.trim(), kind, opening_balance: Number(opening), color },
+        { name: name.trim(), kind, opening_balance: opening, color },
         account,
       );
     } finally {
@@ -2278,11 +2634,11 @@ function AccountModal({
           </label>
           <label>
             Saldo base
-            <input
-              type="number"
-              step="1"
+            <MoneyInput
+              allowNegative
+              min={-MAX_COP_AMOUNT}
               value={opening}
-              onChange={(event) => setOpening(event.target.value)}
+              onValueChange={setOpening}
               required
             />
           </label>
@@ -2295,7 +2651,10 @@ function AccountModal({
               onChange={(event) => setColor(event.target.value)}
             />
           </label>
-          <button className="primary-button" disabled={busy}>
+          <button
+            className="primary-button"
+            disabled={busy || opening === null}
+          >
             {busy ? "Guardando…" : account ? "Guardar cambios" : "Crear cuenta"}
           </button>
         </form>

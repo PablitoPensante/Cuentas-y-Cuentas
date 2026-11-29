@@ -5,6 +5,7 @@ import type {
   ExcelMapping,
   NewTransaction,
 } from "../types/finance";
+import { MAX_COP_AMOUNT } from "./money";
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const MAX_ROWS = 10000;
@@ -90,10 +91,30 @@ function numberValue(value: unknown) {
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
   const text = textValue(value).replace(/[$\s]/g, "");
   if (!text) return null;
-  const normalized =
-    text.includes(",") && text.includes(".")
-      ? text.replace(/\./g, "").replace(",", ".")
-      : text.replace(/,/g, "");
+  if (!/^-?[\d.,]+$/.test(text)) return null;
+  const comma = text.lastIndexOf(","),
+    dot = text.lastIndexOf(".");
+  let normalized = text;
+  if (comma >= 0 && dot >= 0) {
+    normalized =
+      comma > dot
+        ? text.replace(/\./g, "").replace(",", ".")
+        : text.replace(/,/g, "");
+  } else {
+    const separator = comma >= 0 ? "," : dot >= 0 ? "." : "";
+    if (separator) {
+      const parts = text.split(separator),
+        grouped =
+          parts.length > 1 &&
+          parts.slice(1).every((part) => /^\d{3}$/.test(part));
+      normalized = grouped
+        ? parts.join("")
+        : parts.length === 2
+          ? `${parts[0]}.${parts[1]}`
+          : "";
+    }
+  }
+  if (!normalized) return null;
   const parsed = Number(normalized);
   return Number.isFinite(parsed) ? parsed : null;
 }
@@ -228,16 +249,23 @@ function findColumn(
 }
 function standardColumns(cells: Array<{ column: number; normalized: string }>) {
   return {
-    date: findColumn(cells, [/^FECHA$/, /^DATE$/]),
-    type: findColumn(cells, [/^TIPO$/, /NATURALEZA/]),
-    account: findColumn(cells, [/^CUENTA$/, /BANCO/, /BOLSILLO/]),
-    category: findColumn(cells, [/^CATEGORIA$/, /CLASIFICACION/]),
+    date: findColumn(cells, [/^FECHA$/, /^FECHA .*/, /FECHA.*MOV/, /^DATE$/]),
+    type: findColumn(cells, [/^TIPO$/, /NATURALEZA/, /TIPO.*MOV/]),
+    account: findColumn(cells, [
+      /^CUENTA$/,
+      /^CUENTA /,
+      /CUENTA.*ORIGEN/,
+      /BANCO/,
+      /BOLSILLO/,
+      /MEDIO.*PAGO/,
+    ]),
+    category: findColumn(cells, [/^CATEGORIA$/, /CLASIFICACION/, /^ESTATUS$/]),
     description: findColumn(cells, [
       /^DESCRIPCION$/,
       /^CONCEPTO$/,
       /^DETALLE$/,
     ]),
-    amount: findColumn(cells, [/^MONTO$/, /^VALOR$/, /^IMPORTE$/]),
+    amount: findColumn(cells, [/^MONTO$/, /^VALOR$/, /^IMPORTE$/, /^TOTAL$/]),
     note: findColumn(cells, [/^NOTA$/, /OBSERVACION/, /COMENTARIO/]),
   };
 }
@@ -252,7 +280,14 @@ function splitColumns(cells: Array<{ column: number; normalized: string }>) {
     year: findColumn(cells, [/^AÑO$/, /^ANO$/]),
     month,
     day: explicitDay || numericDay,
-    date: findColumn(cells, [/^FECHA$/]),
+    date: findColumn(cells, [/^FECHA$/, /^FECHA .*/, /FECHA.*MOV/]),
+    account: findColumn(cells, [
+      /^CUENTA$/,
+      /^CUENTA /,
+      /BANCO/,
+      /BOLSILLO/,
+      /MEDIO.*PAGO/,
+    ]),
     incomes: cells
       .filter((cell) =>
         /^(OTROS )?INGRESOS?$|^ENTRADAS?$/.test(cell.normalized),
@@ -366,17 +401,38 @@ function resolveCategory(
 }
 function resolveAccount(
   source: string,
+  sheet: string,
+  header: string,
   accounts: Account[],
-  defaultAccountId: string,
 ) {
-  const normalized = normalize(source);
-  return (
-    accounts.find(
-      (account) => normalized && normalized.includes(normalize(account.name)),
-    ) ||
-    accounts.find((account) => account.id === defaultAccountId) ||
-    accounts[0]
-  );
+  const contexts = [source, header, sheet].map(normalize).filter(Boolean);
+  const matches = accounts.filter((account) => {
+    const name = normalize(account.name);
+    return contexts.some(
+      (context) =>
+        context === name ||
+        (name.length >= 3 &&
+          new RegExp(`(^|[^A-Z0-9])${escapeRegExp(name)}([^A-Z0-9]|$)`).test(
+            context,
+          )),
+    );
+  });
+  return matches.length === 1 ? matches[0] : undefined;
+}
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function inferKind(typeSource: string, ...contextSources: string[]) {
+  const explicit = normalize(typeSource);
+  if (/^(INGRESO|INCOME|ENTRADA|ABONO|CREDITO)$/.test(explicit))
+    return "income" as const;
+  if (/^(GASTO|EGRESO|EXPENSE|SALIDA|DEBITO)$/.test(explicit))
+    return "expense" as const;
+  const context = normalize(contextSources.join(" "));
+  const income = /INGRESO|INCOME|ENTRADA/.test(context);
+  const expense = /GASTO|EGRESO|EXPENSE|SALIDA/.test(context);
+  if (income === expense) return null;
+  return income ? ("income" as const) : ("expense" as const);
 }
 function inferredYear(fileName: string, sheetName: string) {
   const match = /(20\d{2})/.exec(`${sheetName} ${fileName}`);
@@ -387,7 +443,6 @@ export async function validateExcelWorkbook(
   file: File,
   accounts: Account[],
   categories: Category[],
-  defaultAccountId: string,
 ): Promise<ExcelValidationResult> {
   if (!accounts.length)
     throw new Error("Crea al menos una cuenta antes de importar movimientos.");
@@ -408,9 +463,7 @@ export async function validateExcelWorkbook(
     }
     const standard = standardColumns(header.cells),
       split = splitColumns(header.cells);
-    const isStandard = Boolean(
-      standard.date && standard.type && standard.amount,
-    );
+    const isStandard = Boolean(standard.date && standard.amount);
     const isSplit = Boolean(
       (split.date || (split.month && split.day)) &&
       (split.incomes.length || split.expense),
@@ -444,16 +497,22 @@ export async function validateExcelWorkbook(
           continue;
         const messages: string[] = [],
           occurredOn = dateToIso(value(standard.date)),
-          type = normalize(textValue(value(standard.type)));
-        const kind = /INGRESO|INCOME|ENTRADA/.test(type)
-          ? "income"
-          : /GASTO|EGRESO|EXPENSE|SALIDA/.test(type)
-            ? "expense"
-            : null;
+          amountHeader = header.cells.find(
+            (cell) => cell.column === standard.amount,
+          )?.text || "",
+          accountHeader = header.cells.find(
+            (cell) => cell.column === standard.account,
+          )?.text || "",
+          kind = inferKind(
+            textValue(value(standard.type)),
+            amountHeader,
+            sheet.name,
+          );
         const account = resolveAccount(
           textValue(value(standard.account)),
+          sheet.name,
+          accountHeader,
           accounts,
-          defaultAccountId,
         );
         const category = kind
           ? resolveCategory(
@@ -469,7 +528,16 @@ export async function validateExcelWorkbook(
           note = textValue(value(standard.note));
         if (!occurredOn) messages.push("Fecha no válida.");
         if (!kind) messages.push("Tipo no reconocido.");
-        if (amount === null || amount <= 0) messages.push("Monto no válido.");
+        if (
+          amount === null ||
+          amount <= 0 ||
+          amount > MAX_COP_AMOUNT
+        )
+          messages.push("Monto no válido.");
+        if (!account)
+          messages.push(
+            "Cuenta no reconocida. Usa el nombre de una cuenta existente en la columna Cuenta o en el nombre de la hoja.",
+          );
         if (!category) messages.push("No hay una categoría compatible.");
         if (messages.length) {
           errors.push({ sheet: sheet.name, row: rowNumber, messages });
@@ -477,7 +545,7 @@ export async function validateExcelWorkbook(
         }
         rows.push({
           kind: kind!,
-          account_id: account.id,
+          account_id: account!.id,
           category_id: category!.id,
           amount: amount!,
           description: description.slice(0, 160),
@@ -522,9 +590,17 @@ export async function validateExcelWorkbook(
         const messages: string[] = [];
         if (!occurredOn)
           messages.push("No pudimos construir la fecha con año, mes y día.");
-        if (record.amount! < 0)
-          messages.push("El monto no puede ser negativo.");
-        const account = resolveAccount("", accounts, defaultAccountId),
+        if (record.amount! < 0 || record.amount! > MAX_COP_AMOUNT)
+          messages.push("El monto debe ser positivo y estar dentro del límite permitido.");
+        const accountHeader = header.cells.find(
+            (cell) => cell.column === split.account,
+          )?.text || "",
+          account = resolveAccount(
+            textValue(value(split.account)),
+            sheet.name,
+            accountHeader,
+            accounts,
+          ),
           category = resolveCategory(
             record.kind,
             record.sourceCategory,
@@ -532,6 +608,10 @@ export async function validateExcelWorkbook(
             categories,
           );
         if (!category) messages.push("No hay una categoría compatible.");
+        if (!account)
+          messages.push(
+            "Cuenta no reconocida. Usa el nombre de una cuenta existente en la columna Cuenta o en el nombre de la hoja.",
+          );
         if (messages.length) {
           errors.push({ sheet: sheet.name, row: rowNumber, messages });
           continue;
@@ -542,7 +622,7 @@ export async function validateExcelWorkbook(
           `${sheet.name} · fila ${rowNumber}`;
         rows.push({
           kind: record.kind,
-          account_id: account.id,
+          account_id: account!.id,
           category_id: category!.id,
           amount: record.amount!,
           description: description.slice(0, 160),
