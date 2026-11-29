@@ -2497,6 +2497,33 @@ select {
   color: #cdd6d2;
   font-size: 12px;
 }
+.account-money-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 16px;
+}
+.account-money-button {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid;
+  border-radius: 12px;
+  font-weight: 800;
+}
+.account-money-button.income {
+  border-color: #286849;
+  background: #143426;
+  color: #55e69b;
+}
+.account-money-button.expense {
+  border-color: #6d343c;
+  background: #341b21;
+  color: #ff7a84;
+}
 .income-text {
   color: #54e99b !important;
 }
@@ -2583,6 +2610,9 @@ select {
   }
   .account-current {
     font-size: 26px;
+  }
+  .account-money-actions {
+    grid-template-columns: 1fr;
   }
   .deactivate-confirm {
     flex-wrap: wrap;
@@ -2792,6 +2822,16 @@ select {
 :root[data-theme="light"] .preview-table th {
   background: #f1f5f2;
   border-color: #dce5e0;
+}
+:root[data-theme="light"] .account-money-button.income {
+  border-color: #9dceb5;
+  background: #e9f7ef;
+  color: #087449;
+}
+:root[data-theme="light"] .account-money-button.expense {
+  border-color: #e4b2b7;
+  background: #fff0f1;
+  color: #b13d48;
 }
 :root[data-theme="light"] .kind-toggle button {
   color: #687670;

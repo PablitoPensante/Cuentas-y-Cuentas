@@ -73,6 +73,11 @@ import {
 
 type Screen = "inicio" | "movimientos" | "cuentas" | "excel" | "ajustes";
 type Theme = "light" | "dark";
+type TransactionModalPreset = {
+  accountId?: string;
+  kind?: TransactionKind;
+  action?: "add" | "withdraw";
+};
 const THEME_STORAGE_KEY = "mis-cuentas-theme";
 const MAX_RECEIPT_SIZE_BYTES = 5 * 1024 * 1024;
 const RECEIPT_TYPES = ["image/jpeg", "image/png", "image/webp"];
@@ -298,7 +303,8 @@ function App() {
   const [loading, setLoading] = useState(Boolean(supabase)),
     [showBalance, setShowBalance] = useState(true),
     [query, setQuery] = useState("");
-  const [transactionModalOpen, setTransactionModalOpen] = useState(false),
+  const [transactionModal, setTransactionModal] =
+      useState<TransactionModalPreset | null>(null),
     [accountModal, setAccountModal] = useState<Account | "new" | null>(null);
   const [goalEntryModal, setGoalEntryModal] = useState<FinancialGoal | null>(
       null,
@@ -470,14 +476,14 @@ function App() {
         },
         ...current,
       ]);
-      setTransactionModalOpen(false);
+      setTransactionModal(null);
       return;
     }
 
     const created = await addTransaction(input);
     setTransactions((current) => [created, ...current]);
     if (!receiptFile) {
-      setTransactionModalOpen(false);
+      setTransactionModal(null);
       return;
     }
 
@@ -511,7 +517,7 @@ function App() {
         "Movimiento guardado, pero el comprobante no pudo subirse",
       );
     } finally {
-      setTransactionModalOpen(false);
+      setTransactionModal(null);
     }
   }
   async function importExcelRows(rows: ExcelImportRow[]) {
@@ -806,7 +812,7 @@ function App() {
             receipts={receipts}
             goals={goals}
             goalEntries={goalEntries}
-            onAdd={() => setTransactionModalOpen(true)}
+            onAdd={() => setTransactionModal({})}
             onGoalEntry={setGoalEntryModal}
             onGoalEdit={setGoalEditModal}
             onSavingsAdjust={setSavingsAdjustModal}
@@ -821,7 +827,7 @@ function App() {
             categories={categories}
             query={query}
             onQuery={setQuery}
-            onAdd={() => setTransactionModalOpen(true)}
+            onAdd={() => setTransactionModal({})}
           />
         )}
         {screen === "cuentas" && (
@@ -831,6 +837,13 @@ function App() {
             onAdd={() => setAccountModal("new")}
             onEdit={setAccountModal}
             onRemove={removeAccount}
+            onTransaction={(account, kind) =>
+              setTransactionModal({
+                accountId: account.id,
+                kind,
+                action: kind === "income" ? "add" : "withdraw",
+              })
+            }
           />
         )}
         {screen === "excel" && (
@@ -864,7 +877,7 @@ function App() {
         />
         <button
           className="floating-add"
-          onClick={() => setTransactionModalOpen(true)}
+          onClick={() => setTransactionModal({})}
           aria-label="Añadir movimiento"
         >
           <Plus />
@@ -882,11 +895,14 @@ function App() {
           label="Excel"
         />
       </nav>
-      {transactionModalOpen && (
+      {transactionModal && (
         <TransactionModal
           accounts={accounts}
           categories={categories}
-          onClose={() => setTransactionModalOpen(false)}
+          initialAccountId={transactionModal.accountId}
+          initialKind={transactionModal.kind}
+          action={transactionModal.action}
+          onClose={() => setTransactionModal(null)}
           onSave={saveTransaction}
         />
       )}
@@ -1333,12 +1349,14 @@ function Accounts({
   onAdd,
   onEdit,
   onRemove,
+  onTransaction,
 }: {
   accounts: Account[];
   transactions: Transaction[];
   onAdd: () => void;
   onEdit: (account: Account) => void;
   onRemove: (account: Account) => Promise<void>;
+  onTransaction: (account: Account, kind: TransactionKind) => void;
 }) {
   const [confirming, setConfirming] = useState<string | null>(null);
   return (
@@ -1426,6 +1444,20 @@ function Accounts({
                   <span>Movimientos</span>
                   <b>{related.length}</b>
                 </div>
+              </div>
+              <div className="account-money-actions">
+                <button
+                  className="account-money-button income"
+                  onClick={() => onTransaction(account, "income")}
+                >
+                  <ArrowUpRight size={18} /> Agregar dinero
+                </button>
+                <button
+                  className="account-money-button expense"
+                  onClick={() => onTransaction(account, "expense")}
+                >
+                  <ArrowDownLeft size={18} /> Retirar dinero
+                </button>
               </div>
               {confirming === account.id && (
                 <div className="deactivate-confirm">
@@ -1948,19 +1980,29 @@ function EmptyState({ text }: { text: string }) {
 function TransactionModal({
   accounts,
   categories,
+  initialAccountId,
+  initialKind,
+  action,
   onClose,
   onSave,
 }: {
   accounts: Account[];
   categories: Category[];
+  initialAccountId?: string;
+  initialKind?: TransactionKind;
+  action?: "add" | "withdraw";
   onClose: () => void;
   onSave: (input: NewTransaction, receiptFile?: File) => Promise<void>;
 }) {
   const cameraInputRef = useRef<HTMLInputElement>(null),
     galleryInputRef = useRef<HTMLInputElement>(null),
     previewUrlRef = useRef("");
-  const [kind, setKind] = useState<TransactionKind>("expense"),
-    [accountId, setAccountId] = useState(accounts[0]?.id || ""),
+  const [kind, setKind] = useState<TransactionKind>(initialKind || "expense"),
+    [accountId, setAccountId] = useState(
+      accounts.some((account) => account.id === initialAccountId)
+        ? initialAccountId || ""
+        : accounts[0]?.id || "",
+    ),
     [categoryId, setCategoryId] = useState("");
   const [amount, setAmount] = useState<number | null>(null),
     [description, setDescription] = useState(""),
@@ -1978,6 +2020,17 @@ function TransactionModal({
     };
   }, []);
   const visibleCategories = categories.filter((item) => item.kind === kind);
+  const selectedAccount = accounts.find((account) => account.id === accountId);
+  const modalEyebrow = action
+    ? kind === "income"
+      ? "AGREGAR DINERO"
+      : "RETIRAR DINERO"
+    : "NUEVO REGISTRO";
+  const modalTitle = action
+    ? kind === "income"
+      ? `Agregar dinero a ${selectedAccount?.name || "la cuenta"}`
+      : `Retirar dinero de ${selectedAccount?.name || "la cuenta"}`
+    : "Registrar movimiento";
   function chooseKind(value: TransactionKind) {
     setKind(value);
     setCategoryId("");
@@ -2043,8 +2096,8 @@ function TransactionModal({
       >
         <div className="modal-header">
           <div>
-            <p className="eyebrow">NUEVO REGISTRO</p>
-            <h3 id="transaction-modal-title">Registrar movimiento</h3>
+            <p className="eyebrow">{modalEyebrow}</p>
+            <h3 id="transaction-modal-title">{modalTitle}</h3>
           </div>
           <button
             type="button"
