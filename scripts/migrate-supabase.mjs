@@ -1,0 +1,57 @@
+import fs from "node:fs";
+import { spawnSync } from "node:child_process";
+
+const envPath = new URL("../.env.local", import.meta.url);
+if (!fs.existsSync(envPath))
+  throw new Error("No existe .env.local con VITE_SUPABASE_URL.");
+
+const env = Object.fromEntries(
+  fs.readFileSync(envPath, "utf8")
+    .split(/\r?\n/)
+    .filter((line) => line && !line.startsWith("#") && line.includes("="))
+    .map((line) => {
+      const index = line.indexOf("=");
+      return [
+        line.slice(0, index).trim(),
+        line.slice(index + 1).trim().replace(/^['"]|['"]$/g, ""),
+      ];
+    }),
+);
+
+const projectUrl = env.VITE_SUPABASE_URL;
+if (!projectUrl) throw new Error("Falta VITE_SUPABASE_URL en .env.local.");
+const projectRef = new URL(projectUrl).hostname.split(".")[0];
+if (!/^[a-z]{20}$/.test(projectRef))
+  throw new Error("No se pudo obtener un project ref válido de Supabase.");
+
+const npx = process.platform === "win32" ? "npx.cmd" : "npx";
+function run(args, failureMessage) {
+  const result = spawnSync(npx, ["supabase", ...args], {
+    cwd: new URL("..", import.meta.url),
+    stdio: "inherit",
+    shell: false,
+    env: { ...process.env, SUPABASE_YES: "true" },
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(failureMessage);
+}
+
+console.log(`Enlazando proyecto Supabase ${projectRef}...`);
+run(
+  ["link", "--project-ref", projectRef, "--yes", "--agent", "no", "--output-format", "text"],
+  "No se pudo enlazar el proyecto. Ejecuta primero: npx supabase login",
+);
+
+console.log("Aplicando todas las migraciones pendientes...");
+run(
+  ["db", "push", "--remote", "--include-all", "--yes", "--agent", "no", "--output-format", "text"],
+  "Supabase no pudo aplicar las migraciones.",
+);
+
+console.log("Verificando el historial remoto...");
+run(
+  ["migration", "list", "--remote", "--agent", "no", "--output-format", "text"],
+  "No se pudo verificar el historial de migraciones.",
+);
+
+console.log("Migraciones de Supabase aplicadas correctamente.");
