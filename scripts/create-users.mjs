@@ -94,7 +94,7 @@ if (count === 0) {
       user_id: pablo.id,
       name: "Nequi",
       kind: "bank",
-      opening_balance: 158000,
+      opening_balance: 0,
       color: "#9b59d0",
       icon: "wallet",
     },
@@ -102,7 +102,7 @@ if (count === 0) {
       user_id: pablo.id,
       name: "Efectivo",
       kind: "cash",
-      opening_balance: 170000,
+      opening_balance: 0,
       color: "#d99b35",
       icon: "wallet",
     },
@@ -110,7 +110,7 @@ if (count === 0) {
       user_id: pablo.id,
       name: "Davivienda",
       kind: "bank",
-      opening_balance: 173,
+      opening_balance: 0,
       color: "#25b17b",
       icon: "wallet",
     },
@@ -121,33 +121,6 @@ if (count === 0) {
       opening_balance: 0,
       color: "#e65f68",
       icon: "wallet",
-    },
-  ]);
-  if (error) throw error;
-}
-
-const { count: goalCount, error: goalCountError } = await admin
-  .from("financial_goals")
-  .select("*", { count: "exact", head: true })
-  .eq("user_id", pablo.id);
-if (goalCountError) throw goalCountError;
-if (goalCount === 0) {
-  const { error } = await admin.from("financial_goals").insert([
-    {
-      user_id: pablo.id,
-      name: "Carro",
-      kind: "installment",
-      target_amount: 35000000,
-      planned_amount: 800000,
-      color: "#53dca0",
-    },
-    {
-      user_id: pablo.id,
-      name: "Consola",
-      kind: "savings",
-      target_amount: 3000000,
-      planned_amount: 300000,
-      color: "#8d7cf4",
     },
   ]);
   if (error) throw error;

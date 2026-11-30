@@ -204,26 +204,7 @@ const demoModel: ExcelModel = {
   },
   is_active: true,
 };
-const demoGoals: FinancialGoal[] = [
-  {
-    id: "goal-car",
-    name: "Carro",
-    kind: "installment",
-    target_amount: 35000000,
-    planned_amount: 800000,
-    color: "#53dca0",
-    is_active: true,
-  },
-  {
-    id: "goal-console",
-    name: "Consola",
-    kind: "savings",
-    target_amount: 3000000,
-    planned_amount: 300000,
-    color: "#8d7cf4",
-    is_active: true,
-  },
-];
+const demoGoals: FinancialGoal[] = [];
 
 function Login({
   onDemo,
