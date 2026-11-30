@@ -135,6 +135,19 @@ const THEME_STORAGE_KEY = "mis-cuentas-theme";
 const MAX_RECEIPT_SIZE_BYTES = 5 * 1024 * 1024;
 const RECEIPT_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
+function readableAppError(reason: unknown, fallback: string) {
+  const value = reason as { code?: string; message?: string } | null;
+  if (value?.code === "PGRST205")
+    return "La base de datos de Supabase todavía no tiene las tablas del sistema. Debemos aplicar el esquema antes de guardar información.";
+  if (value?.code === "42501" || /row-level security|permission denied/i.test(value?.message || ""))
+    return "Tu sesión no tiene permiso para realizar esta operación. Revisa las políticas de seguridad de Supabase.";
+  if (value?.code === "23505")
+    return "Ya existe un registro con ese nombre en tu perfil.";
+  if (/fetch|network|connection/i.test(value?.message || ""))
+    return "No pudimos comunicarnos con Supabase. Revisa la conexión e inténtalo de nuevo.";
+  return value?.message || fallback;
+}
+
 function getInitialTheme(): Theme {
   const savedTheme = localStorage.getItem(THEME_STORAGE_KEY);
   if (savedTheme === "light" || savedTheme === "dark") return savedTheme;
@@ -557,6 +570,12 @@ function App() {
       })
       .catch((error: unknown) => {
         console.error("No se pudieron cargar las cuentas", error);
+        setGlobalNotice(
+          readableAppError(
+            error,
+            "No pudimos preparar tu información financiera.",
+          ),
+        );
       })
       .finally(() => {
         if (active && authUserIdRef.current === authUserId) setLoading(false);
@@ -1195,13 +1214,10 @@ function App() {
               onClick={() => setProfileMenuOpen((current) => !current)}
               aria-expanded={profileMenuOpen}
               aria-haspopup="menu"
+              aria-label={`Perfil activo: ${activeProfileName}`}
+              title={`${activeProfileName} · ${activeProfileEmail}`}
             >
               <span className="profile-initials">{profileInitials}</span>
-              <span className="profile-copy">
-                <b>{activeProfileName}</b>
-                <small>{activeProfileEmail}</small>
-              </span>
-              <ChevronDown size={16} />
             </button>
             <ThemeButton
               theme={theme}
@@ -3305,13 +3321,15 @@ function GoalEntryModal({
     },
   );
   const [busy, setBusy] = useState(false),
-    [receiptFile, setReceiptFile] = useState<File | null>(null);
+    [receiptFile, setReceiptFile] = useState<File | null>(null),
+    [error, setError] = useState("");
   useModalBehavior(onClose);
   const isInstallment = ["installment", "purchase_installments", "debt_payable"].includes(goal.kind);
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (draft.amount === null || draft.amount <= 0) return;
     setBusy(true);
+    setError("");
     try {
       await onSave({
         goal_id: goal.id,
@@ -3322,6 +3340,8 @@ function GoalEntryModal({
           .join(" · ") || null,
       });
       clearDraft();
+    } catch (reason) {
+      setError(readableAppError(reason, "No pudimos registrar este movimiento del plan."));
     } finally {
       setBusy(false);
     }
@@ -3404,6 +3424,7 @@ function GoalEntryModal({
               }
             />
           </label>
+          {error && <p className="form-error" role="alert">{error}</p>}
           <div className="draft-form-actions">
             <button
               type="button"
@@ -4215,25 +4236,26 @@ function SharedExpenseModal({ userId, members, onClose, onSave }: {
 
 function SharedPaymentModal({ userId, ledger, onClose, onSave }: { userId: string; ledger: SharedLedger; onClose: () => void; onSave: (input: Pick<SharedExpensePayment, "expense_id" | "member_id" | "amount" | "paid_on" | "note">) => Promise<void> }) {
   const { draft, patchDraft, clearDraft, discardDraft } = useFormDraft(userId, "shared-payment", { expenseId: ledger.expenses[0]?.id || "", memberId: ledger.members[0]?.id || "", amount: null as number | null, date: todayIso, note: "" });
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
   useModalBehavior(onClose);
-  async function submit(event: React.FormEvent) { event.preventDefault(); if (!draft.expenseId || !draft.memberId || !draft.amount) return; setBusy(true); try { await onSave({ expense_id: draft.expenseId, member_id: draft.memberId, amount: draft.amount, paid_on: draft.date, note: draft.note.trim() || null }); clearDraft(); } finally { setBusy(false); } }
+  async function submit(event: React.FormEvent) { event.preventDefault(); if (!draft.expenseId || !draft.memberId || !draft.amount) return; setBusy(true); setError(""); try { await onSave({ expense_id: draft.expenseId, member_id: draft.memberId, amount: draft.amount, paid_on: draft.date, note: draft.note.trim() || null }); clearDraft(); } catch (reason) { setError(readableAppError(reason, "No pudimos guardar el aporte.")); } finally { setBusy(false); } }
   return <div className="modal-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="modal shared-modal"><div className="modal-header"><div><p className="eyebrow">APORTE REAL</p><h3>Registrar pago parcial</h3></div><button type="button" className="icon-button" onClick={onClose}><X /></button></div><form className="transaction-form" onSubmit={submit}>
     <label>Gasto<span className="select-wrap"><select value={draft.expenseId} onChange={(event) => patchDraft("expenseId", event.target.value)}>{ledger.expenses.map((expense) => <option key={expense.id} value={expense.id}>{expense.title}</option>)}</select><ChevronDown /></span></label>
     <label>Participante<span className="select-wrap"><select value={draft.memberId} onChange={(event) => patchDraft("memberId", event.target.value)}>{ledger.members.map((member) => <option key={member.id} value={member.id}>{member.display_name}</option>)}</select><ChevronDown /></span></label>
-    <div className="form-grid"><label>Monto<MoneyInput min={1} value={draft.amount} onValueChange={(value) => patchDraft("amount", value)} /></label><label>Fecha<input type="date" value={draft.date} onChange={(event) => patchDraft("date", event.target.value)} /></label></div><label>Nota<textarea value={draft.note} onChange={(event) => patchDraft("note", event.target.value)} /></label>
+    <div className="form-grid"><label>Monto<MoneyInput min={1} value={draft.amount} onValueChange={(value) => patchDraft("amount", value)} /></label><label>Fecha<input type="date" value={draft.date} onChange={(event) => patchDraft("date", event.target.value)} /></label></div><label>Nota<textarea value={draft.note} onChange={(event) => patchDraft("note", event.target.value)} /></label>{error && <p className="form-error" role="alert">{error}</p>}
     <div className="draft-form-actions"><button type="button" className="draft-discard-button" onClick={discardDraft}>Descartar</button><button className="primary-button" disabled={busy || !draft.amount || !draft.expenseId}>{busy ? "Guardando…" : "Guardar aporte"}</button></div>
   </form></section></div>;
 }
 
 function SharedSettlementModal({ userId, members, onClose, onSave }: { userId: string; members: SharedGroupMember[]; onClose: () => void; onSave: (input: Pick<SharedSettlement, "expense_id" | "from_member_id" | "to_member_id" | "amount" | "settled_on" | "note">) => Promise<void> }) {
   const { draft, patchDraft, clearDraft, discardDraft } = useFormDraft(userId, "shared-settlement", { from: members[1]?.id || members[0]?.id || "", to: members[0]?.id || "", amount: null as number | null, date: todayIso, note: "" });
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false), [error, setError] = useState("");
   useModalBehavior(onClose);
-  async function submit(event: React.FormEvent) { event.preventDefault(); if (!draft.from || !draft.to || draft.from === draft.to || !draft.amount) return; setBusy(true); try { await onSave({ expense_id: null, from_member_id: draft.from, to_member_id: draft.to, amount: draft.amount, settled_on: draft.date, note: draft.note.trim() || null }); clearDraft(); } finally { setBusy(false); } }
+  async function submit(event: React.FormEvent) { event.preventDefault(); if (!draft.from || !draft.to || draft.from === draft.to || !draft.amount) return; setBusy(true); setError(""); try { await onSave({ expense_id: null, from_member_id: draft.from, to_member_id: draft.to, amount: draft.amount, settled_on: draft.date, note: draft.note.trim() || null }); clearDraft(); } catch (reason) { setError(readableAppError(reason, "No pudimos registrar el pago entre personas.")); } finally { setBusy(false); } }
   return <div className="modal-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="modal shared-modal"><div className="modal-header"><div><p className="eyebrow">LIQUIDACIÓN</p><h3>Pago entre personas</h3></div><button type="button" className="icon-button" onClick={onClose}><X /></button></div><form className="transaction-form" onSubmit={submit}>
     <div className="form-grid"><label>Quién paga<span className="select-wrap"><select value={draft.from} onChange={(event) => patchDraft("from", event.target.value)}>{members.map((member) => <option key={member.id} value={member.id}>{member.display_name}</option>)}</select><ChevronDown /></span></label><label>Quién recibe<span className="select-wrap"><select value={draft.to} onChange={(event) => patchDraft("to", event.target.value)}>{members.map((member) => <option key={member.id} value={member.id}>{member.display_name}</option>)}</select><ChevronDown /></span></label></div>
-    <div className="form-grid"><label>Monto<MoneyInput min={1} value={draft.amount} onValueChange={(value) => patchDraft("amount", value)} /></label><label>Fecha<input type="date" value={draft.date} onChange={(event) => patchDraft("date", event.target.value)} /></label></div><label>Nota<textarea value={draft.note} onChange={(event) => patchDraft("note", event.target.value)} /></label>
+    <div className="form-grid"><label>Monto<MoneyInput min={1} value={draft.amount} onValueChange={(value) => patchDraft("amount", value)} /></label><label>Fecha<input type="date" value={draft.date} onChange={(event) => patchDraft("date", event.target.value)} /></label></div><label>Nota<textarea value={draft.note} onChange={(event) => patchDraft("note", event.target.value)} /></label>{error && <p className="form-error" role="alert">{error}</p>}
     <div className="draft-form-actions"><button type="button" className="draft-discard-button" onClick={discardDraft}>Descartar</button><button className="primary-button" disabled={busy || !draft.amount || draft.from === draft.to}>{busy ? "Guardando…" : "Registrar pago"}</button></div>
   </form></section></div>;
 }
@@ -4262,12 +4284,14 @@ function AccountModal({
       color: account?.color || "#3ce28b",
     },
   );
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
   useModalBehavior(onClose);
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (draft.opening === null) return;
     setBusy(true);
+    setError("");
     try {
       await onSave(
         {
@@ -4279,6 +4303,9 @@ function AccountModal({
         account,
       );
       clearDraft();
+    } catch (reason) {
+      console.error("No se pudo guardar la cuenta", reason);
+      setError(readableAppError(reason, "No pudimos guardar la cuenta."));
     } finally {
       setBusy(false);
     }
@@ -4360,6 +4387,7 @@ function AccountModal({
               onChange={(event) => patchDraft("color", event.target.value)}
             />
           </label>
+          {error && <p className="form-error" role="alert">{error}</p>}
           <div className="draft-form-actions">
             <button
               type="button"

@@ -75,7 +75,8 @@ function client() {
 }
 
 async function currentUserId() {
-  const { data } = await client().auth.getUser();
+  const { data, error } = await client().auth.getUser();
+  if (error) throw error;
   if (!data.user?.id) throw new Error("No hay una sesión activa");
   return data.user.id;
 }
@@ -83,20 +84,26 @@ async function currentUserId() {
 export async function ensureStarterData() {
   const api = client();
   const userId = await currentUserId();
-  const [{ count: accountCount }, { count: categoryCount }] = await Promise.all(
+  const [accountsResult, categoriesResult] = await Promise.all(
     [
       api.from("accounts").select("*", { count: "exact", head: true }),
       api.from("categories").select("*", { count: "exact", head: true }),
     ],
   );
-  if (accountCount === 0)
-    await api
+  if (accountsResult.error) throw accountsResult.error;
+  if (categoriesResult.error) throw categoriesResult.error;
+  if (accountsResult.count === 0) {
+    const { error } = await api
       .from("accounts")
       .insert(starterAccounts.map((item) => ({ ...item, user_id: userId })));
-  if (categoryCount === 0)
-    await api
+    if (error) throw error;
+  }
+  if (categoriesResult.count === 0) {
+    const { error } = await api
       .from("categories")
       .insert(starterCategories.map((item) => ({ ...item, user_id: userId })));
+    if (error) throw error;
+  }
 }
 
 export async function loadProfile(): Promise<UserProfile> {

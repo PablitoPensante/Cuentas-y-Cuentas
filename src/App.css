@@ -2669,18 +2669,18 @@ select {
 .profile-chip {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 14px;
   position: relative;
 }
 .profile-identity {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 0;
   border: 1px solid #263140;
   background: #101720;
   color: #eef5f1;
-  border-radius: 16px;
-  padding: 6px 10px 6px 7px;
+  border-radius: 15px;
+  padding: 6px;
   cursor: pointer;
   text-align: left;
 }
@@ -2699,21 +2699,6 @@ select {
   width: 44px;
   height: 44px;
   border-radius: 15px;
-}
-.profile-copy {
-  display: grid;
-  min-width: 125px;
-}
-.profile-copy b,
-.profile-copy small {
-  max-width: 190px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.profile-copy small {
-  color: #7f8b96;
-  font-size: 11px;
 }
 .profile-menu {
   position: absolute;
@@ -3059,14 +3044,8 @@ select {
     flex-direction: column;
     gap: 10px;
   }
-  .profile-copy {
-    display: none;
-  }
   .profile-identity {
     padding: 5px;
-  }
-  .profile-identity > svg {
-    display: none;
   }
   .accounts-detail-grid {
     grid-template-columns: 1fr;
