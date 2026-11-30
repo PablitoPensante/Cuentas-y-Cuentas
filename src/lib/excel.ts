@@ -3,7 +3,9 @@ import type {
   Account,
   Category,
   ExcelMapping,
+  ExcelModel,
   NewTransaction,
+  Transaction,
 } from "../types/finance";
 import { MAX_COP_AMOUNT } from "./money";
 
@@ -15,10 +17,10 @@ export const MODEL_FIELDS: Array<{
   required: boolean;
 }> = [
   { key: "date", label: "Fecha", required: true },
-  { key: "type", label: "Tipo", required: true },
-  { key: "account", label: "Cuenta", required: true },
-  { key: "category", label: "Categoría", required: true },
-  { key: "description", label: "Descripción", required: true },
+  { key: "type", label: "Tipo", required: false },
+  { key: "account", label: "Cuenta", required: false },
+  { key: "category", label: "Categoría", required: false },
+  { key: "description", label: "Descripción", required: false },
   { key: "amount", label: "Monto", required: true },
   { key: "note", label: "Nota", required: false },
 ];
@@ -213,7 +215,7 @@ function sheetHeader(sheet: ExcelJS.Worksheet) {
   } | null = null;
   for (
     let rowNumber = 1;
-    rowNumber <= Math.min(sheet.actualRowCount || 30, 30);
+    rowNumber <= Math.min(sheet.rowCount || 30, 30);
     rowNumber += 1
   ) {
     const cells: Array<{ column: number; text: string; normalized: string }> =
@@ -333,6 +335,21 @@ function suggestedMapping(headers: string[]): ExcelMapping {
     note: get(columns.note),
   };
 }
+
+function modelColumns(
+  cells: Array<{ column: number; normalized: string }>,
+  model?: ExcelModel | null,
+) {
+  if (!model) return {};
+  const result: Partial<Record<keyof ExcelMapping, number>> = {};
+  for (const field of MODEL_FIELDS) {
+    const expected = normalize(model.mapping[field.key] || "");
+    if (!expected) continue;
+    const match = cells.find((cell) => cell.normalized === expected);
+    if (match) result[field.key] = match.column;
+  }
+  return result;
+}
 export async function inspectExcelModel(
   file: File,
 ): Promise<InspectedExcelModel> {
@@ -352,7 +369,12 @@ export async function inspectExcelModel(
     throw new Error(
       "No encontramos columnas financieras reconocibles en las hojas del archivo.",
     );
-  const headers = best.header.cells.map((cell) => cell.text);
+  const lastHeaderColumn = Math.max(
+    ...best.header.cells.map((cell) => cell.column),
+  );
+  const headers = Array.from({ length: lastHeaderColumn }, (_, index) =>
+    best.header.cells.find((cell) => cell.column === index + 1)?.text || "",
+  );
   return {
     fileName: file.name,
     sheetName: best.sheet.name,
@@ -434,6 +456,14 @@ function inferKind(typeSource: string, ...contextSources: string[]) {
   if (income === expense) return null;
   return income ? ("income" as const) : ("expense" as const);
 }
+function inferKindFromCategory(source: string, categories: Category[]) {
+  const normalized = normalize(source);
+  if (!normalized) return null;
+  const matches = categories.filter(
+    (category) => normalize(category.name) === normalized,
+  );
+  return matches.length === 1 ? matches[0].kind : null;
+}
 function inferredYear(fileName: string, sheetName: string) {
   const match = /(20\d{2})/.exec(`${sheetName} ${fileName}`);
   return match?.[1] || String(new Date().getFullYear());
@@ -443,6 +473,7 @@ export async function validateExcelWorkbook(
   file: File,
   accounts: Account[],
   categories: Category[],
+  model?: ExcelModel | null,
 ): Promise<ExcelValidationResult> {
   if (!accounts.length)
     throw new Error("Crea al menos una cuenta antes de importar movimientos.");
@@ -461,7 +492,9 @@ export async function validateExcelWorkbook(
       ignoredSheets.push(sheet.name);
       continue;
     }
-    const standard = standardColumns(header.cells),
+    const detected = standardColumns(header.cells),
+      fromModel = modelColumns(header.cells, model),
+      standard = { ...detected, ...fromModel },
       split = splitColumns(header.cells);
     const isStandard = Boolean(standard.date && standard.amount);
     const isSplit = Boolean(
@@ -480,7 +513,7 @@ export async function validateExcelWorkbook(
       carriedDay = "";
     for (
       let rowNumber = header.row + 1;
-      rowNumber <= sheet.actualRowCount;
+      rowNumber <= sheet.rowCount;
       rowNumber += 1
     ) {
       scannedRows += 1;
@@ -492,8 +525,8 @@ export async function validateExcelWorkbook(
         value = (column: number) =>
           column ? rawValue(row.getCell(column)) : null;
       if (isStandard) {
-        const amount = numberValue(value(standard.amount));
-        if (amount === null && !textValue(value(standard.description)))
+        const sourceAmount = numberValue(value(standard.amount));
+        if (sourceAmount === null && !textValue(value(standard.description)))
           continue;
         const messages: string[] = [],
           occurredOn = dateToIso(value(standard.date)),
@@ -503,17 +536,28 @@ export async function validateExcelWorkbook(
           accountHeader = header.cells.find(
             (cell) => cell.column === standard.account,
           )?.text || "",
-          kind = inferKind(
+          inferredKind = inferKind(
             textValue(value(standard.type)),
             amountHeader,
             sheet.name,
           );
+        const kind =
+          inferredKind ||
+          inferKindFromCategory(
+            textValue(value(standard.category)),
+            categories,
+          ) ||
+          (sourceAmount !== null && sourceAmount < 0 ? "expense" : null);
+        const amount = sourceAmount === null ? null : Math.abs(sourceAmount);
+        const capital = accounts.find(
+          (item) => normalize(item.name) === "CAPITAL",
+        );
         const account = resolveAccount(
           textValue(value(standard.account)),
           sheet.name,
           accountHeader,
           accounts,
-        );
+        ) || capital;
         const category = kind
           ? resolveCategory(
               kind,
@@ -534,10 +578,7 @@ export async function validateExcelWorkbook(
           amount > MAX_COP_AMOUNT
         )
           messages.push("Monto no válido.");
-        if (!account)
-          messages.push(
-            "Cuenta no reconocida. Usa el nombre de una cuenta existente en la columna Cuenta o en el nombre de la hoja.",
-          );
+        if (!account) messages.push("No encontramos la cuenta automática Capital.");
         if (!category) messages.push("No hay una categoría compatible.");
         if (messages.length) {
           errors.push({ sheet: sheet.name, row: rowNumber, messages });
@@ -600,7 +641,7 @@ export async function validateExcelWorkbook(
             sheet.name,
             accountHeader,
             accounts,
-          ),
+          ) || accounts.find((item) => normalize(item.name) === "CAPITAL"),
           category = resolveCategory(
             record.kind,
             record.sourceCategory,
@@ -608,10 +649,7 @@ export async function validateExcelWorkbook(
             categories,
           );
         if (!category) messages.push("No hay una categoría compatible.");
-        if (!account)
-          messages.push(
-            "Cuenta no reconocida. Usa el nombre de una cuenta existente en la columna Cuenta o en el nombre de la hoja.",
-          );
+        if (!account) messages.push("No encontramos la cuenta automática Capital.");
         if (messages.length) {
           errors.push({ sheet: sheet.name, row: rowNumber, messages });
           continue;
@@ -662,5 +700,96 @@ export async function validateExcelWorkbook(
     errors,
     sheets,
     ignoredSheets,
+  };
+}
+
+
+export async function exportTransactionsWithModel(
+  model: ExcelModel,
+  transactions: Transaction[],
+  accounts: Account[],
+  categories: Category[],
+) {
+  const workbook = await newWorkbook();
+  const sheetName = (model.sheet_name || "MOVIMIENTOS").slice(0, 31);
+  const sheet = workbook.addWorksheet(sheetName);
+  const headers = model.headers.length
+    ? model.headers
+    : ["FECHA", "TIPO", "CUENTA", "CATEGORIA", "DESCRIPCION", "MONTO", "NOTA"];
+  const headerRowNumber = Math.max(1, model.header_row || 1);
+  const headerRow = sheet.getRow(headerRowNumber);
+  headers.forEach((header, index) => {
+    headerRow.getCell(index + 1).value = header;
+  });
+  headerRow.font = { bold: true, color: { argb: "FFFFFFFF" } };
+  headerRow.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF12392E" } };
+  headerRow.alignment = { vertical: "middle", horizontal: "center" };
+  headerRow.height = 24;
+
+  const mapping = new Map<string, keyof ExcelMapping>();
+  for (const field of MODEL_FIELDS) {
+    const sourceHeader = model.mapping[field.key];
+    if (sourceHeader) mapping.set(normalize(sourceHeader), field.key);
+  }
+  const accountNames = new Map(accounts.map((account) => [account.id, account.name]));
+  const categoryNames = new Map(categories.map((category) => [category.id, category.name]));
+  const ordered = [...transactions].sort((left, right) =>
+    left.occurred_on.localeCompare(right.occurred_on) || left.created_at.localeCompare(right.created_at),
+  );
+  ordered.forEach((transaction, rowIndex) => {
+    const row = sheet.getRow(headerRowNumber + rowIndex + 1);
+    headers.forEach((header, columnIndex) => {
+      const field = mapping.get(normalize(header));
+      const cell = row.getCell(columnIndex + 1);
+      switch (field) {
+        case "date":
+          cell.value = new Date(`${transaction.occurred_on}T12:00:00`);
+          cell.numFmt = "dd/mm/yyyy";
+          break;
+        case "type":
+          cell.value = transaction.kind === "income" ? "Ingreso" : "Gasto";
+          break;
+        case "account":
+          cell.value = accountNames.get(transaction.account_id) || "Capital";
+          break;
+        case "category":
+          cell.value = transaction.is_transfer
+            ? "Traslado interno"
+            : categoryNames.get(transaction.category_id || "") || "Sin categoría";
+          break;
+        case "description":
+          cell.value = transaction.description;
+          break;
+        case "amount":
+          cell.value = transaction.amount;
+          cell.numFmt = '"$"#,##0';
+          break;
+        case "note":
+          cell.value = [transaction.is_transfer ? "Traslado interno" : "", transaction.note || ""]
+            .filter(Boolean)
+            .join(" · ");
+          break;
+        default:
+          cell.value = null;
+      }
+    });
+  });
+  headers.forEach((header, index) => {
+    const column = sheet.getColumn(index + 1);
+    const field = mapping.get(normalize(header));
+    column.width = field === "description" || field === "note" ? 28 : Math.max(13, Math.min(22, header.length + 4));
+  });
+  sheet.views = [{ state: "frozen", ySplit: headerRowNumber }];
+  sheet.autoFilter = {
+    from: { row: headerRowNumber, column: 1 },
+    to: { row: headerRowNumber + Math.max(ordered.length, 1), column: headers.length },
+  };
+  const bytes = await workbook.xlsx.writeBuffer();
+  const safeName = model.name.replace(/[^a-z0-9áéíóúñ_-]+/gi, "_").replace(/^_+|_+$/g, "") || "movimientos";
+  return {
+    fileName: `${safeName}_${new Date().toISOString().slice(0, 10)}.xlsx`,
+    blob: new Blob([bytes as ArrayBuffer], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    }),
   };
 }

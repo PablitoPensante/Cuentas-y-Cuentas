@@ -1,6 +1,15 @@
 import type { Account, Category, Transaction } from "../types/finance";
 export const demoAccounts: Account[] = [
   {
+    id: "demo-capital",
+    name: "Capital",
+    kind: "pocket",
+    opening_balance: 0,
+    color: "#3ce28b",
+    icon: "wallet",
+    is_active: true,
+  },
+  {
     id: "demo-nequi",
     name: "Nequi",
     kind: "bank",

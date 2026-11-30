@@ -80,12 +80,13 @@ function mapSharedExpense(item: Record<string, unknown>): SharedExpense {
   return { ...item, amount: Number(item.amount) } as SharedExpense;
 }
 
-const starterAccounts = [
-  { name: "Nequi", kind: "bank", color: "#9b59d0", icon: "wallet" },
-  { name: "Efectivo", kind: "cash", color: "#d99b35", icon: "wallet" },
-  { name: "Davivienda", kind: "bank", color: "#25b17b", icon: "wallet" },
-  { name: "Daviplata", kind: "bank", color: "#e65f68", icon: "wallet" },
-];
+const capitalAccount = {
+  name: "Capital",
+  kind: "pocket",
+  opening_balance: 0,
+  color: "#3ce28b",
+  icon: "wallet",
+};
 
 const starterCategories = [
   ["Sueldo", "income", "#15966b", "income"],
@@ -119,16 +120,19 @@ export async function ensureStarterData() {
   const userId = await currentUserId();
   const [accountsResult, categoriesResult] = await Promise.all(
     [
-      api.from("accounts").select("*", { count: "exact", head: true }),
+      api.from("accounts").select("id,name"),
       api.from("categories").select("*", { count: "exact", head: true }),
     ],
   );
   if (accountsResult.error) throw accountsResult.error;
   if (categoriesResult.error) throw categoriesResult.error;
-  if (accountsResult.count === 0) {
+  const hasCapital = (accountsResult.data || []).some(
+    (account) => account.name.trim().toLocaleLowerCase("es") === "capital",
+  );
+  if (!hasCapital) {
     const { error } = await api
       .from("accounts")
-      .insert(starterAccounts.map((item) => ({ ...item, user_id: userId })));
+      .insert({ ...capitalAccount, user_id: userId });
     if (error) throw error;
   }
   if (categoriesResult.count === 0) {
@@ -209,7 +213,7 @@ export async function loadFinanceData(): Promise<{
     api
       .from("transactions")
       .select(
-        "id,account_id,category_id,kind,amount,description,note,occurred_on,created_at,source_import_id",
+        "id,account_id,category_id,kind,amount,description,note,occurred_on,created_at,source_import_id,is_transfer,transfer_group_id",
       )
       .order("occurred_on", { ascending: false })
       .order("created_at", { ascending: false })
@@ -535,11 +539,34 @@ export async function addTransaction(
     .from("transactions")
     .insert({ ...input, user_id: await currentUserId() })
     .select(
-      "id,account_id,category_id,kind,amount,description,note,occurred_on,created_at,source_import_id",
+      "id,account_id,category_id,kind,amount,description,note,occurred_on,created_at,source_import_id,is_transfer,transfer_group_id",
     )
     .single();
   if (error) throw error;
   return { ...data, amount: Number(data.amount) } as Transaction;
+}
+
+export async function transferBetweenAccounts(input: {
+  from_account_id: string;
+  to_account_id: string;
+  amount: number;
+  occurred_on: string;
+  note?: string | null;
+}): Promise<Transaction[]> {
+  if (!Number.isSafeInteger(input.amount) || input.amount <= 0 || input.amount > MAX_COP_AMOUNT)
+    throw new Error("El monto del traslado no es válido");
+  const { data, error } = await client().rpc("transfer_between_accounts", {
+    p_from_account_id: input.from_account_id,
+    p_to_account_id: input.to_account_id,
+    p_amount: input.amount,
+    p_occurred_on: input.occurred_on,
+    p_note: input.note || null,
+  });
+  if (error) throw error;
+  return (data || []).map((item: Record<string, unknown>) => ({
+    ...item,
+    amount: Number(item.amount),
+  })) as Transaction[];
 }
 
 export async function uploadTransactionReceipt(
@@ -920,7 +947,7 @@ export async function addTransactions(
       ignoreDuplicates: true,
     })
     .select(
-      "id,account_id,category_id,kind,amount,description,note,occurred_on,created_at,source_import_id",
+      "id,account_id,category_id,kind,amount,description,note,occurred_on,created_at,source_import_id,is_transfer,transfer_group_id",
     );
   if (error) throw error;
   return (data || []).map((item) => ({

@@ -1870,6 +1870,15 @@ select {
 .excel-model-card {
   margin-top: 18px;
 }
+.excel-export-card {
+  margin-top: 18px;
+  max-width: 760px;
+}
+.excel-export-card > button {
+  background: #17263e;
+  border-color: #294b78;
+  color: #a9c8ff;
+}
 
 .excel-account-warning {
   margin: 0;
@@ -1883,6 +1892,68 @@ select {
   color: var(--accent);
   font-weight: 700;
 }
+
+.passkey-login-button {
+  width: 100%;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid #354657;
+  border-radius: 13px;
+  background: #121b25;
+  color: #dce7e2;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+}
+.security-settings-card {
+  border-color: #315f4c;
+}
+.security-inline-message {
+  margin: 14px 0 0;
+  color: #58dda0;
+  font-weight: 700;
+}
+.expense-summary-total {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 3px 12px;
+  margin: 2px 0 18px;
+  padding: 14px 15px;
+  border-radius: 14px;
+  background: #0b121a;
+  border: 1px solid #273441;
+}
+.expense-summary-total span,
+.expense-summary-total small {
+  color: #81909a;
+  font-size: 12px;
+}
+.expense-summary-total b {
+  grid-row: span 2;
+  align-self: center;
+  color: #eef5f1;
+  font-size: 19px;
+}
+.capital-transfer-button {
+  width: 100%;
+  color: #07130d;
+  background: #3ce28b;
+  border-color: #3ce28b;
+}
+.capital-available {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 15px;
+  margin-bottom: 14px;
+  border-radius: 14px;
+  background: #10271e;
+  border: 1px solid #2d664d;
+}
+.capital-available span { color: #85a99a; }
+.capital-available b { color: #5ce9a4; font-size: 20px; }
 .excel-message {
   display: flex;
   gap: 12px;
@@ -3245,6 +3316,24 @@ select {
 :root[data-theme="light"] .goal-progress b,
 :root[data-theme="light"] .setting-row b {
   color: #35463e;
+}
+:root[data-theme="light"] .expense-summary-total,
+:root[data-theme="light"] .capital-available {
+  background: #f3f8f5;
+  border-color: #d4e4db;
+}
+:root[data-theme="light"] .expense-summary-total b {
+  color: #27342f;
+}
+:root[data-theme="light"] .expense-summary-total span,
+:root[data-theme="light"] .expense-summary-total small,
+:root[data-theme="light"] .capital-available span {
+  color: #617269;
+}
+:root[data-theme="light"] .passkey-login-button {
+  background: #fff;
+  border-color: #cfdbd5;
+  color: #24523f;
 }
 :root[data-theme="light"] input,
 :root[data-theme="light"] select,

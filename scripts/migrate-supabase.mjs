@@ -41,11 +41,37 @@ function run(args, failureMessage) {
   if (result.status !== 0) throw new Error(failureMessage);
 }
 
+function configurePasskeys() {
+  if (process.platform !== "win32") {
+    console.log("Configuración de passkeys omitida fuera de Windows.");
+    return;
+  }
+  const result = spawnSync("pwsh", [
+    "-NoProfile",
+    "-ExecutionPolicy", "Bypass",
+    "-File", "scripts/configure-passkeys.ps1",
+  ], {
+    cwd: projectDir,
+    stdio: "inherit",
+    shell: false,
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0)
+    throw new Error("No se pudo activar el acceso con passkeys.");
+}
+
 console.log(`Enlazando proyecto Supabase ${projectRef}...`);
 run(
   ["link", "--project-ref", projectRef, "--yes", "--agent", "no", "--output-format", "text"],
   "No se pudo enlazar el proyecto. Ejecuta primero: npx supabase login",
 );
+
+console.log("Sincronizando configuración de Auth y seguridad...");
+run(
+  ["config", "push", "--yes", "--agent", "no", "--output-format", "text"],
+  "Supabase no pudo aplicar la configuración de Auth.",
+);
+configurePasskeys();
 
 console.log("Aplicando todas las migraciones pendientes...");
 run(

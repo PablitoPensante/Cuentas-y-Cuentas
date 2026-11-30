@@ -11,6 +11,7 @@ import {
   Eye,
   EyeOff,
   FileSpreadsheet,
+  Fingerprint,
   Gamepad2,
   HandCoins,
   Image,
@@ -27,6 +28,7 @@ import {
   Sun,
   Sparkles,
   Trash2,
+  Download,
   Upload,
   UsersRound,
   WalletCards,
@@ -84,8 +86,13 @@ import {
   updateAccount,
   updateFinancialPlan,
   upsertSharedExpenseSplits,
+  transferBetweenAccounts,
 } from "./services/financeService";
-import { inspectExcelModel, validateExcelWorkbook } from "./lib/excel";
+import {
+  exportTransactionsWithModel,
+  inspectExcelModel,
+  validateExcelWorkbook,
+} from "./lib/excel";
 import type { ExcelImportRow, ExcelValidationResult } from "./lib/excel";
 import { MoneyInput } from "./components/MoneyInput";
 import { MAX_COP_AMOUNT } from "./lib/money";
@@ -222,6 +229,8 @@ function Login({
     [displayName, setDisplayName] = useState("");
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState("");
+  const passkeySupported =
+    typeof window !== "undefined" && "PublicKeyCredential" in window;
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (!supabase) return;
@@ -246,6 +255,20 @@ function Login({
     if (authMode === "register" && !data.session) {
       setMessage("Cuenta creada. Revisa tu correo para confirmar el acceso y luego inicia sesión.");
       setAuthMode("login");
+    }
+  }
+  async function signInWithPasskey() {
+    if (!supabase) return;
+    setBusy(true);
+    setMessage("");
+    const { error } = await supabase.auth.signInWithPasskey();
+    setBusy(false);
+    if (error) {
+      setMessage(
+        error.code === "passkey_disabled"
+          ? "El acceso con huella aún no está habilitado en Supabase."
+          : "No pudimos validar la huella o clave del dispositivo.",
+      );
     }
   }
   return (
@@ -338,6 +361,16 @@ function Login({
                 : authMode === "login" ? "Entrar" : "Crear cuenta"}
             </button>
           </form>
+          {authMode === "login" && supabaseConfigured && passkeySupported && (
+            <button
+              type="button"
+              className="passkey-login-button"
+              onClick={() => void signInWithPasskey()}
+              disabled={busy}
+            >
+              <Fingerprint size={19} /> Ingresar con huella o clave del dispositivo
+            </button>
+          )}
           {supabaseConfigured && (
             <button
               type="button"
@@ -401,7 +434,8 @@ function App() {
     [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [transactionModal, setTransactionModal] =
       useState<TransactionModalPreset | null>(null),
-    [accountModal, setAccountModal] = useState<Account | "new" | null>(null);
+    [accountModal, setAccountModal] = useState<Account | "new" | null>(null),
+    [capitalTransferModal, setCapitalTransferModal] = useState<Account | null>(null);
   const [goalEntryModal, setGoalEntryModal] = useState<FinancialGoal | null>(
       null,
     ),
@@ -622,10 +656,10 @@ function App() {
   }, [authUserId, demoMode, transactions]);
   const totals = useMemo(() => {
     const income = transactions
-      .filter((item) => item.kind === "income")
+      .filter((item) => item.kind === "income" && !item.is_transfer)
       .reduce((sum, item) => sum + item.amount, 0);
     const expense = transactions
-      .filter((item) => item.kind === "expense")
+      .filter((item) => item.kind === "expense" && !item.is_transfer)
       .reduce((sum, item) => sum + item.amount, 0);
     return {
       income,
@@ -698,6 +732,53 @@ function App() {
     } finally {
       setTransactionModal(null);
     }
+  }
+  async function saveCapitalTransfer(input: {
+    from_account_id: string;
+    to_account_id: string;
+    amount: number;
+    occurred_on: string;
+    note: string | null;
+  }) {
+    if (demoMode) {
+      const groupId = crypto.randomUUID();
+      const from = accounts.find((item) => item.id === input.from_account_id);
+      const to = accounts.find((item) => item.id === input.to_account_id);
+      const now = new Date().toISOString();
+      setTransactions((current) => [
+        {
+          id: crypto.randomUUID(),
+          account_id: input.from_account_id,
+          category_id: null,
+          kind: "expense",
+          amount: input.amount,
+          description: `Traslado a ${to?.name || "otra cuenta"}`,
+          note: input.note,
+          occurred_on: input.occurred_on,
+          created_at: now,
+          is_transfer: true,
+          transfer_group_id: groupId,
+        },
+        {
+          id: crypto.randomUUID(),
+          account_id: input.to_account_id,
+          category_id: null,
+          kind: "income",
+          amount: input.amount,
+          description: `Traslado desde ${from?.name || "Capital"}`,
+          note: input.note,
+          occurred_on: input.occurred_on,
+          created_at: now,
+          is_transfer: true,
+          transfer_group_id: groupId,
+        },
+        ...current,
+      ]);
+    } else {
+      const created = await transferBetweenAccounts(input);
+      setTransactions((current) => [...created, ...current]);
+    }
+    setCapitalTransferModal(null);
   }
   async function importExcelRows(rows: ExcelImportRow[]) {
     const inputs = rows.map(({ source_row: _sourceRow, ...item }) => item);
@@ -1306,6 +1387,7 @@ function App() {
             onAdd={() => setAccountModal("new")}
             onEdit={setAccountModal}
             onRemove={removeAccount}
+            onTransfer={setCapitalTransferModal}
             onTransaction={(account, kind) =>
               setTransactionModal({
                 accountId: account.id,
@@ -1332,6 +1414,7 @@ function App() {
           <ExcelModule
             accounts={accounts}
             categories={categories}
+            transactions={transactions}
             model={excelModel}
             canManageModel={demoMode || profile?.role === "owner"}
             onSaveModel={saveImportedExcelModel}
@@ -1447,6 +1530,16 @@ function App() {
           account={accountModal === "new" ? undefined : accountModal}
           onClose={() => setAccountModal(null)}
           onSave={saveAccount}
+        />
+      )}
+      {capitalTransferModal && (
+        <CapitalTransferModal
+          userId={profile?.id || "demo-owner"}
+          fromAccount={capitalTransferModal}
+          accounts={accounts}
+          transactions={transactions}
+          onClose={() => setCapitalTransferModal(null)}
+          onSave={saveCapitalTransfer}
         />
       )}
       {goalEntryModal && (
@@ -1640,19 +1733,32 @@ function Dashboard({
   onSeeAll: () => void;
 }) {
   const recent = transactions.slice(0, 5);
-  const expenseByCategory = categories
+  const realExpenses = transactions.filter(
+    (item) => item.kind === "expense" && !item.is_transfer,
+  );
+  const categorizedExpenses = categories
     .filter((category) => category.kind === "expense")
     .map((category) => ({
       ...category,
-      total: transactions
+      total: realExpenses
         .filter(
           (item) => item.kind === "expense" && item.category_id === category.id,
         )
         .reduce((sum, item) => sum + item.amount, 0),
     }))
-    .filter((item) => item.total > 0)
+    .filter((item) => item.total > 0);
+  const uncategorizedTotal = realExpenses
+    .filter((item) => !item.category_id || !categories.some((category) => category.id === item.category_id))
+    .reduce((sum, item) => sum + item.amount, 0);
+  const expenseByCategory = [
+    ...categorizedExpenses,
+    ...(uncategorizedTotal > 0
+      ? [{ id: "uncategorized", name: "Sin categoría", color: "#87918d", icon: "expense", kind: "expense" as const, total: uncategorizedTotal }]
+      : []),
+  ]
     .sort((a, b) => b.total - a.total)
     .slice(0, 4);
+  const totalExpense = realExpenses.reduce((sum, item) => sum + item.amount, 0);
   const maxExpense = Math.max(
     ...expenseByCategory.map((item) => item.total),
     1,
@@ -1729,6 +1835,11 @@ function Dashboard({
             <p className="eyebrow">RESUMEN</p>
             <h3>¿En qué se fue?</h3>
           </div>
+        </div>
+        <div className="expense-summary-total">
+          <span>Gastos registrados</span>
+          <b>{money.format(totalExpense)}</b>
+          <small>{realExpenses.length} movimiento{realExpenses.length === 1 ? "" : "s"}</small>
         </div>
         {expenseByCategory.length ? (
           expenseByCategory.map((category) => (
@@ -2148,6 +2259,7 @@ function Accounts({
   onEdit,
   onRemove,
   onTransaction,
+  onTransfer,
 }: {
   accounts: Account[];
   transactions: Transaction[];
@@ -2155,6 +2267,7 @@ function Accounts({
   onEdit: (account: Account) => void;
   onRemove: (account: Account) => Promise<void>;
   onTransaction: (account: Account, kind: TransactionKind) => void;
+  onTransfer: (account: Account) => void;
 }) {
   const [confirming, setConfirming] = useState<string | null>(null);
   return (
@@ -2174,6 +2287,7 @@ function Accounts({
       </p>
       <div className="accounts-detail-grid">
         {accounts.map((account) => {
+          const isCapital = account.name.trim().toLocaleLowerCase("es") === "capital";
           const related = transactions.filter(
             (item) => item.account_id === account.id,
           );
@@ -2216,6 +2330,8 @@ function Accounts({
                     className="danger"
                     aria-label={`Quitar ${account.name}`}
                     onClick={() => setConfirming(account.id)}
+                    disabled={isCapital}
+                    title={isCapital ? "Capital es la cuenta automática del sistema" : undefined}
                   >
                     <Trash2 size={16} />
                   </button>
@@ -2244,18 +2360,30 @@ function Accounts({
                 </div>
               </div>
               <div className="account-money-actions">
-                <button
-                  className="account-money-button income"
-                  onClick={() => onTransaction(account, "income")}
-                >
-                  <ArrowUpRight size={18} /> Agregar dinero
-                </button>
-                <button
-                  className="account-money-button expense"
-                  onClick={() => onTransaction(account, "expense")}
-                >
-                  <ArrowDownLeft size={18} /> Retirar dinero
-                </button>
+                {isCapital ? (
+                  <button
+                    className="account-money-button capital-transfer-button"
+                    onClick={() => onTransfer(account)}
+                    disabled={accounts.length < 2}
+                  >
+                    <ArrowUpRight size={18} /> Distribuir capital
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      className="account-money-button income"
+                      onClick={() => onTransaction(account, "income")}
+                    >
+                      <ArrowUpRight size={18} /> Agregar dinero
+                    </button>
+                    <button
+                      className="account-money-button expense"
+                      onClick={() => onTransaction(account, "expense")}
+                    >
+                      <ArrowDownLeft size={18} /> Retirar dinero
+                    </button>
+                  </>
+                )}
               </div>
               {confirming === account.id && (
                 <div className="deactivate-confirm">
@@ -2290,6 +2418,24 @@ function SettingsScreen({
   model: ExcelModel | null;
   reminder: DailyReminderController;
 }) {
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const [passkeyMessage, setPasskeyMessage] = useState("");
+  const passkeySupported =
+    typeof window !== "undefined" && "PublicKeyCredential" in window;
+  async function registerPasskey() {
+    if (!supabase || demoMode) return;
+    setPasskeyBusy(true);
+    setPasskeyMessage("");
+    const { error } = await supabase.auth.registerPasskey();
+    setPasskeyBusy(false);
+    setPasskeyMessage(
+      error
+        ? error.code === "webauthn_credential_exists"
+          ? "Este dispositivo ya está registrado."
+          : "No pudimos registrar la huella o clave del dispositivo."
+        : "Acceso biométrico registrado. Ya puedes usarlo al iniciar sesión.",
+    );
+  }
   const permissionLabel =
     reminder.permission === "granted"
       ? "Permitidas"
@@ -2300,6 +2446,35 @@ function SettingsScreen({
           : "Sin solicitar";
   return (
     <div className="settings-layout">
+      <section className="card full-card settings-card security-settings-card">
+        <p className="eyebrow">SEGURIDAD</p>
+        <h3>Acceso con huella o passkey</h3>
+        <p className="muted settings-intro">
+          Usa la huella, reconocimiento facial, PIN o clave segura configurada
+          en este dispositivo. La verificación se realiza con WebAuthn y Supabase.
+        </p>
+        <div className="reminder-control-row">
+          <div>
+            <b>Passkey del dispositivo</b>
+            <span>La llave privada nunca sale de tu teléfono o computador.</span>
+          </div>
+          <button
+            type="button"
+            className="permission-button"
+            onClick={() => void registerPasskey()}
+            disabled={passkeyBusy || demoMode || !passkeySupported}
+          >
+            <Fingerprint size={17} />
+            {passkeyBusy ? "Configurando…" : "Configurar acceso"}
+          </button>
+        </div>
+        {!passkeySupported && (
+          <p className="reminder-inline-warning">
+            Este navegador no admite passkeys. Prueba Chrome, Edge, Safari o Brave actualizado.
+          </p>
+        )}
+        {passkeyMessage && <p className="security-inline-message">{passkeyMessage}</p>}
+      </section>
       <section className="card full-card settings-card">
         <p className="eyebrow">CONFIGURACIÓN</p>
         <h3>Recordatorio diario</h3>
@@ -2411,8 +2586,10 @@ function SettingsScreen({
           </b>
         </div>
         <div className="setting-row">
-          <span>Descarga de plantillas o copias</span>
-          <b>Desactivada</b>
+          <span>Exportación de información</span>
+          <b className={model ? "status-ok" : "status-pending"}>
+            {model ? "Según el modelo activo" : "Requiere un modelo"}
+          </b>
         </div>
       </section>
     </div>
@@ -2422,6 +2599,7 @@ function SettingsScreen({
 function ExcelModule({
   accounts,
   categories,
+  transactions,
   model,
   canManageModel,
   onSaveModel,
@@ -2429,6 +2607,7 @@ function ExcelModule({
 }: {
   accounts: Account[];
   categories: Category[];
+  transactions: Transaction[];
   model: ExcelModel | null;
   canManageModel: boolean;
   onSaveModel: (input: {
@@ -2448,6 +2627,7 @@ function ExcelModule({
   const [error, setError] = useState(""),
     [result, setResult] = useState(""),
     [busy, setBusy] = useState(false),
+    [exportBusy, setExportBusy] = useState(false),
     [modelBusy, setModelBusy] = useState(false),
     [modelMessage, setModelMessage] = useState("");
   async function chooseModel(file?: File) {
@@ -2485,7 +2665,7 @@ function ExcelModule({
     setResult("");
     setValidation(null);
     try {
-      setValidation(await validateExcelWorkbook(file, accounts, categories));
+      setValidation(await validateExcelWorkbook(file, accounts, categories, model));
     } catch (reason) {
       setError(
         reason instanceof Error
@@ -2495,6 +2675,33 @@ function ExcelModule({
     } finally {
       setBusy(false);
       if (importRef.current) importRef.current.value = "";
+    }
+  }
+  async function exportExcel() {
+    if (!model) return;
+    setExportBusy(true);
+    setError("");
+    setResult("");
+    try {
+      const output = await exportTransactionsWithModel(
+        model,
+        transactions,
+        accounts,
+        categories,
+      );
+      const url = URL.createObjectURL(output.blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = output.fileName;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+      setResult(`${transactions.length} movimientos exportados con el modelo ${model.name}.`);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "No pudimos exportar la información.");
+    } finally {
+      setExportBusy(false);
     }
   }
   async function confirmImport() {
@@ -2526,8 +2733,8 @@ function ExcelModule({
           <h3>Un libro completo, una vista simple</h3>
           <p>
             Importa un archivo y revisa los movimientos encontrados antes de
-            guardarlos. El archivo original nunca se modifica ni se descarga
-            una copia.
+            guardarlos. El archivo original nunca se modifica; la exportación
+            genera un libro nuevo con el modelo activo.
           </p>
         </div>
         <div className="excel-hero-icon">
@@ -2542,9 +2749,9 @@ function ExcelModule({
             <p className="eyebrow">IMPORTACIÓN AUTOMÁTICA</p>
             <h4>Importar Excel</h4>
             <p>
-              Detectamos hojas, encabezados y columnas equivalentes para
-              consolidar fechas, ingresos, gastos, cuentas, categorías y
-              descripciones.
+              Detectamos hojas, encabezados y columnas equivalentes. La columna
+              Cuenta es opcional: lo no reconocido se guarda en Capital para que
+              después lo distribuyas.
             </p>
           </div>
           <input
@@ -2567,6 +2774,21 @@ function ExcelModule({
               la configuración de Supabase.
             </p>
           )}
+      </section>
+      <section className="excel-action-card excel-export-card">
+        <span className="excel-card-icon export"><Download /></span>
+        <div>
+          <p className="eyebrow">EXPORTACIÓN ADAPTADA</p>
+          <h4>Exportar con el modelo activo</h4>
+          <p>
+            Conserva los nombres, el orden de columnas, la hoja principal y la
+            fila de encabezados del modelo cargado.
+          </p>
+        </div>
+        <button type="button" onClick={() => void exportExcel()} disabled={!model || exportBusy}>
+          <Download size={18} /> {exportBusy ? "Preparando…" : "Exportar información"}
+        </button>
+        {!model && <small>Primero carga un Excel modelo.</small>}
       </section>
       <section className="excel-action-card excel-model-card">
         <span className="excel-card-icon">
@@ -2797,7 +3019,7 @@ function TransactionList({
             <div>
               <b>{item.description}</b>
               <small>
-                {category?.name || "Sin categoría"} ·{" "}
+                {item.is_transfer ? "Traslado interno" : category?.name || "Sin categoría"} ·{" "}
                 {shortDate.format(toDate(item.occurred_on))}
               </small>
             </div>
@@ -4239,6 +4461,80 @@ function SharedSettlementModal({ userId, members, onClose, onSave }: { userId: s
     <div className="form-grid"><label>Monto<MoneyInput min={1} value={draft.amount} onValueChange={(value) => patchDraft("amount", value)} /></label><label>Fecha<input type="date" value={draft.date} onChange={(event) => patchDraft("date", event.target.value)} /></label></div><label>Nota<textarea value={draft.note} onChange={(event) => patchDraft("note", event.target.value)} /></label>{error && <p className="form-error" role="alert">{error}</p>}
     <div className="draft-form-actions"><button type="button" className="draft-discard-button" onClick={discardDraft}>Descartar</button><button className="primary-button" disabled={busy || !draft.amount || draft.from === draft.to}>{busy ? "Guardando…" : "Registrar pago"}</button></div>
   </form></section></div>;
+}
+
+function CapitalTransferModal({
+  userId,
+  fromAccount,
+  accounts,
+  transactions,
+  onClose,
+  onSave,
+}: {
+  userId: string;
+  fromAccount: Account;
+  accounts: Account[];
+  transactions: Transaction[];
+  onClose: () => void;
+  onSave: (input: {
+    from_account_id: string;
+    to_account_id: string;
+    amount: number;
+    occurred_on: string;
+    note: string | null;
+  }) => Promise<void>;
+}) {
+  const destinations = accounts.filter((item) => item.id !== fromAccount.id);
+  const { draft, patchDraft, clearDraft, discardDraft } = useFormDraft(
+    userId,
+    `capital-transfer:${fromAccount.id}`,
+    { destination: destinations[0]?.id || "", amount: null as number | null, date: todayIso, note: "" },
+  );
+  const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const available = accountBalance(fromAccount, transactions);
+  useModalBehavior(onClose);
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!draft.destination || !draft.amount || draft.amount <= 0) return;
+    if (draft.amount > available) {
+      setError(`Capital disponible: ${money.format(available)}.`);
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await onSave({
+        from_account_id: fromAccount.id,
+        to_account_id: draft.destination,
+        amount: draft.amount,
+        occurred_on: draft.date,
+        note: draft.note.trim() || null,
+      });
+      clearDraft();
+    } catch (reason) {
+      setError(readableAppError(reason, "No pudimos distribuir el capital."));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="modal-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section className="modal" role="dialog" aria-modal="true" aria-labelledby="capital-transfer-title">
+        <div className="modal-header">
+          <div><p className="eyebrow">TRASLADO INTERNO</p><h3 id="capital-transfer-title">Distribuir capital</h3></div>
+          <button type="button" className="icon-button" onClick={onClose}><X /></button>
+        </div>
+        <div className="capital-available"><span>Disponible en Capital</span><b>{money.format(available)}</b></div>
+        <form className="transaction-form" onSubmit={submit}>
+          <label>Cuenta de destino<span className="select-wrap"><select value={draft.destination} onChange={(event) => patchDraft("destination", event.target.value)}>{destinations.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}</select><ChevronDown /></span></label>
+          <div className="form-grid"><label>Monto<MoneyInput min={1} value={draft.amount} onValueChange={(value) => patchDraft("amount", value)} /></label><label>Fecha<input type="date" value={draft.date} onChange={(event) => patchDraft("date", event.target.value)} /></label></div>
+          <label>Nota opcional<textarea value={draft.note} onChange={(event) => patchDraft("note", event.target.value)} /></label>
+          {error && <p className="form-error" role="alert">{error}</p>}
+          <div className="draft-form-actions"><button type="button" className="draft-discard-button" onClick={discardDraft}>Descartar</button><button className="primary-button" disabled={busy || !draft.destination || !draft.amount}>{busy ? "Moviendo…" : "Mover capital"}</button></div>
+        </form>
+      </section>
+    </div>
+  );
 }
 
 function AccountModal({

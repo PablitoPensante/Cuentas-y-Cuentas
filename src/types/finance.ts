@@ -97,6 +97,8 @@ export type Transaction = {
   occurred_on: string;
   created_at: string;
   source_import_id?: string | null;
+  is_transfer?: boolean;
+  transfer_group_id?: string | null;
 };
 export type TransactionReceipt = {
   id: string;
