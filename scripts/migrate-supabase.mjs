@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 const envPath = new URL("../.env.local", import.meta.url);
 if (!fs.existsSync(envPath))
@@ -24,10 +25,14 @@ const projectRef = new URL(projectUrl).hostname.split(".")[0];
 if (!/^[a-z]{20}$/.test(projectRef))
   throw new Error("No se pudo obtener un project ref válido de Supabase.");
 
-const npx = process.platform === "win32" ? "npx.cmd" : "npx";
+const projectDir = fileURLToPath(new URL("..", import.meta.url));
 function run(args, failureMessage) {
-  const result = spawnSync(npx, ["supabase", ...args], {
-    cwd: new URL("..", import.meta.url),
+  const executable = process.platform === "win32" ? process.env.ComSpec || "cmd.exe" : "npx";
+  const executableArgs = process.platform === "win32"
+    ? ["/d", "/s", "/c", "npx", "supabase", ...args]
+    : ["supabase", ...args];
+  const result = spawnSync(executable, executableArgs, {
+    cwd: projectDir,
     stdio: "inherit",
     shell: false,
     env: { ...process.env, SUPABASE_YES: "true" },
