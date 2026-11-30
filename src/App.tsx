@@ -12,6 +12,7 @@ import {
   EyeOff,
   FileSpreadsheet,
   Gamepad2,
+  HandCoins,
   Image,
   Landmark,
   LockKeyhole,
@@ -27,6 +28,7 @@ import {
   Trash2,
   Upload,
   UserRound,
+  UsersRound,
   WalletCards,
   X,
 } from "lucide-react";
@@ -38,17 +40,33 @@ import type {
   Category,
   ExcelModel,
   FinancialGoal,
+  FinancialContact,
+  GoalKind,
   GoalEntry,
   NewTransaction,
   Transaction,
   TransactionReceipt,
   TransactionKind,
   UserProfile,
+  SharedExpense,
+  SharedExpenseGroup,
+  SharedExpensePayment,
+  SharedExpenseSplit,
+  SharedGroupMember,
+  SharedSettlement,
+  SharedSplitMethod,
 } from "./types/finance";
 import {
+  addSharedExpensePayment,
+  addSharedGroupMember,
+  addSharedSettlement,
   addTransaction,
   addTransactions,
   addGoalEntry,
+  createFinancialContact,
+  createFinancialPlan,
+  createSharedExpense,
+  createSharedExpenseGroup,
   createAccount,
   createSignedReceiptUrl,
   deactivateAccount,
@@ -56,11 +74,15 @@ import {
   loadActiveExcelModel,
   loadFinanceData,
   loadProfile,
+  loadSharedExpenseLedger,
+  listFinancialContacts,
+  listSharedExpenseGroups,
   listTransactionReceipts,
   setSavingsGoalTotal,
   uploadTransactionReceipt,
   updateAccount,
-  updateFinancialGoal,
+  updateFinancialPlan,
+  upsertSharedExpenseSplits,
 } from "./services/financeService";
 import { validateExcelWorkbook } from "./lib/excel";
 import type { ExcelImportRow, ExcelValidationResult } from "./lib/excel";
@@ -70,13 +92,43 @@ import {
   useDailyReminder,
   type DailyReminderController,
 } from "./hooks/useDailyReminder";
+import { useFormDraft } from "./hooks/useFormDraft";
+import { recognizeTransferReceipt } from "./lib/receiptRecognition";
+import type { ReceiptRecognitionProposal } from "./types/receiptRecognition";
 
-type Screen = "inicio" | "movimientos" | "cuentas" | "excel" | "ajustes";
+type Screen =
+  | "inicio"
+  | "movimientos"
+  | "cuentas"
+  | "compartidos"
+  | "excel"
+  | "ajustes";
 type Theme = "light" | "dark";
 type TransactionModalPreset = {
   accountId?: string;
   kind?: TransactionKind;
   action?: "add" | "withdraw";
+};
+type NewFinancialGoalInput = Pick<
+  FinancialGoal,
+  "name" | "kind" | "target_amount" | "planned_amount" | "color"
+> &
+  Partial<
+    Pick<
+      FinancialGoal,
+      | "counterparty_contact_id"
+      | "principal_amount"
+      | "due_date"
+      | "status"
+      | "metadata"
+    >
+  >;
+type SharedLedger = {
+  members: SharedGroupMember[];
+  expenses: SharedExpense[];
+  splits: SharedExpenseSplit[];
+  payments: SharedExpensePayment[];
+  settlements: SharedSettlement[];
 };
 const THEME_STORAGE_KEY = "mis-cuentas-theme";
 const MAX_RECEIPT_SIZE_BYTES = 5 * 1024 * 1024;
@@ -170,7 +222,9 @@ function Login({
 }) {
   const [email, setEmail] = useState(""),
     [password, setPassword] = useState(""),
-    [showPassword, setShowPassword] = useState(false);
+    [showPassword, setShowPassword] = useState(false),
+    [authMode, setAuthMode] = useState<"login" | "register">("login"),
+    [displayName, setDisplayName] = useState("");
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState("");
   async function submit(event: React.FormEvent) {
@@ -178,15 +232,26 @@ function Login({
     if (!supabase) return;
     setBusy(true);
     setMessage("");
-    const { error } = await supabase.auth.signInWithPassword({
-      email,
-      password,
-    });
+    const { data, error } = authMode === "register"
+      ? await supabase.auth.signUp({
+          email,
+          password,
+          options: { data: { display_name: displayName.trim() || email.split("@")[0] } },
+        })
+      : await supabase.auth.signInWithPassword({ email, password });
     setBusy(false);
-    if (error)
+    if (error) {
       setMessage(
-        "No pudimos iniciar sesión. Revisa el correo y la contraseña.",
+        authMode === "register"
+          ? "No pudimos crear la cuenta. Usa una contraseña segura de mínimo 6 caracteres o revisa si el correo ya existe."
+          : "No pudimos iniciar sesión. Revisa el correo y la contraseña.",
       );
+      return;
+    }
+    if (authMode === "register" && !data.session) {
+      setMessage("Cuenta creada. Revisa tu correo para confirmar el acceso y luego inicia sesión.");
+      setAuthMode("login");
+    }
   }
   return (
     <main className="login-page">
@@ -217,13 +282,25 @@ function Login({
           <div className="mobile-logo">
             <WalletCards size={24} /> Mis cuentas
           </div>
-          <p className="eyebrow">BIENVENIDO</p>
-          <h2>Entra a tus cuentas</h2>
+          <p className="eyebrow">{authMode === "login" ? "BIENVENIDO" : "NUEVO PERFIL"}</p>
+          <h2>{authMode === "login" ? "Entra a tus cuentas" : "Crea tu espacio privado"}</h2>
           <p className="muted">
             Cada usuario tiene su propio espacio y no puede ver los datos de los
             demás.
           </p>
           <form onSubmit={submit}>
+            {authMode === "register" && (
+              <label>
+                Nombre
+                <input
+                  autoComplete="name"
+                  value={displayName}
+                  onChange={(event) => setDisplayName(event.target.value)}
+                  placeholder="Cómo quieres aparecer"
+                  required
+                />
+              </label>
+            )}
             <label>
               Correo
               <input
@@ -261,9 +338,25 @@ function Login({
               className="primary-button"
               disabled={busy || !supabaseConfigured}
             >
-              {busy ? "Entrando…" : "Entrar"}
+              {busy
+                ? authMode === "login" ? "Entrando…" : "Creando…"
+                : authMode === "login" ? "Entrar" : "Crear cuenta"}
             </button>
           </form>
+          {supabaseConfigured && (
+            <button
+              type="button"
+              className="auth-mode-button"
+              onClick={() => {
+                setAuthMode((current) => current === "login" ? "register" : "login");
+                setMessage("");
+              }}
+            >
+              {authMode === "login"
+                ? "¿No tienes perfil? Crear cuenta"
+                : "Ya tengo cuenta · Iniciar sesión"}
+            </button>
+          )}
           {!supabaseConfigured && (
             <div className="demo-box">
               <p>
@@ -299,7 +392,12 @@ function App() {
   const [profile, setProfile] = useState<UserProfile | null>(null),
     [excelModel, setExcelModel] = useState<ExcelModel | null>(null);
   const [goals, setGoals] = useState<FinancialGoal[]>([]),
-    [goalEntries, setGoalEntries] = useState<GoalEntry[]>([]);
+    [goalEntries, setGoalEntries] = useState<GoalEntry[]>([]),
+    [contacts, setContacts] = useState<FinancialContact[]>([]);
+  const [sharedGroups, setSharedGroups] = useState<SharedExpenseGroup[]>([]),
+    [selectedSharedGroupId, setSelectedSharedGroupId] = useState(""),
+    [sharedLedger, setSharedLedger] = useState<SharedLedger | null>(null),
+    [sharedLoading, setSharedLoading] = useState(false);
   const [loading, setLoading] = useState(Boolean(supabase)),
     [showBalance, setShowBalance] = useState(true),
     [query, setQuery] = useState("");
@@ -313,7 +411,12 @@ function App() {
     [savingsAdjustModal, setSavingsAdjustModal] =
       useState<FinancialGoal | null>(null),
     [goalHistoryModal, setGoalHistoryModal] =
-      useState<FinancialGoal | null>(null);
+      useState<FinancialGoal | null>(null),
+    [goalCreateModalOpen, setGoalCreateModalOpen] = useState(false),
+    [sharedGroupModalOpen, setSharedGroupModalOpen] = useState(false),
+    [sharedExpenseModalOpen, setSharedExpenseModalOpen] = useState(false),
+    [sharedPaymentModalOpen, setSharedPaymentModalOpen] = useState(false),
+    [sharedSettlementModalOpen, setSharedSettlementModalOpen] = useState(false);
   const dailyReminder = useDailyReminder(profile?.id ?? null);
   const authUserIdRef = useRef<string | null>(null);
   const receiptLoadRequestRef = useRef(0);
@@ -336,6 +439,13 @@ function App() {
       setReceipts([]);
       setGoals([]);
       setGoalEntries([]);
+      setContacts([]);
+      setSharedGroups([]);
+      setSharedLedger(null);
+      setContacts([]);
+      setSharedGroups([]);
+      setSelectedSharedGroupId("");
+      setSharedLedger(null);
       setProfile(null);
       setExcelModel(null);
     }
@@ -421,6 +531,40 @@ function App() {
       active = false;
     };
   }, [authUserId]);
+  useEffect(() => {
+    if (!authUserId || demoMode) return;
+    let active = true;
+    Promise.all([listFinancialContacts(), listSharedExpenseGroups()])
+      .then(([nextContacts, groups]) => {
+        if (!active) return;
+        setContacts(nextContacts);
+        setSharedGroups(groups);
+        setSelectedSharedGroupId((current) => current || groups[0]?.id || "");
+      })
+      .catch((error: unknown) => {
+        console.error("La fase de planes compartidos aún no está disponible", error);
+      });
+    return () => {
+      active = false;
+    };
+  }, [authUserId, demoMode]);
+  useEffect(() => {
+    if (!selectedSharedGroupId || demoMode) return;
+    let active = true;
+    loadSharedExpenseLedger(selectedSharedGroupId)
+      .then((ledger) => {
+        if (active) setSharedLedger(ledger);
+      })
+      .catch((error: unknown) => {
+        console.error("No se pudo cargar el grupo compartido", error);
+      })
+      .finally(() => {
+        if (active) setSharedLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedSharedGroupId, demoMode]);
   useEffect(() => {
     if (!authUserId || demoMode) return;
     let active = true;
@@ -641,18 +785,231 @@ function App() {
   }
   async function saveGoalConfig(
     goal: FinancialGoal,
-    input: Pick<
-      FinancialGoal,
-      "name" | "target_amount" | "planned_amount" | "color"
+    input: Partial<
+      Pick<
+        FinancialGoal,
+        | "name"
+        | "target_amount"
+        | "planned_amount"
+        | "counterparty_contact_id"
+        | "principal_amount"
+        | "due_date"
+        | "status"
+        | "color"
+      >
     >,
   ) {
     const saved = demoMode
       ? { ...goal, ...input }
-      : await updateFinancialGoal(goal.id, input);
+      : await updateFinancialPlan(goal.id, input);
     setGoals((current) =>
       current.map((item) => (item.id === goal.id ? saved : item)),
     );
     setGoalEditModal(null);
+  }
+  async function saveNewGoal(input: NewFinancialGoalInput) {
+    const created = demoMode
+      ? {
+          ...input,
+          id: crypto.randomUUID(),
+          is_active: true,
+        }
+      : await createFinancialPlan(input);
+    setGoals((current) => [...current, created]);
+    setGoalCreateModalOpen(false);
+  }
+  async function saveContact(input: { name: string; email?: string | null }) {
+    const created = demoMode
+      ? {
+          id: crypto.randomUUID(),
+          linked_profile_id: null,
+          name: input.name.trim(),
+          email: input.email?.trim() || null,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        }
+      : await createFinancialContact(input);
+    setContacts((current) => [...current, created]);
+    return created;
+  }
+  async function refreshSharedLedger(groupId = selectedSharedGroupId) {
+    if (!groupId || demoMode) return;
+    setSharedLedger(await loadSharedExpenseLedger(groupId));
+  }
+  async function saveSharedGroup(input: {
+    name: string;
+    description: string | null;
+    contactIds: string[];
+    guestNames: string[];
+  }) {
+    const group = demoMode
+      ? {
+          id: crypto.randomUUID(),
+          created_by: profile?.id || "demo-owner",
+          name: input.name,
+          description: input.description,
+          currency: "COP",
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        }
+      : await createSharedExpenseGroup(input);
+    const admin: SharedGroupMember = {
+      id: crypto.randomUUID(),
+      group_id: group.id,
+      profile_id: profile?.id || "demo-owner",
+      contact_id: null,
+      display_name: profile?.display_name || "Yo",
+      role: "admin",
+      status: "active",
+      created_at: new Date().toISOString(),
+    };
+    const memberContacts = [
+      ...input.contactIds
+        .map((id) => contacts.find((item) => item.id === id))
+        .filter((item): item is FinancialContact => Boolean(item)),
+    ];
+    for (const guestName of input.guestNames) {
+      memberContacts.push(await saveContact({ name: guestName }));
+    }
+    const members = demoMode
+      ? memberContacts.map<SharedGroupMember>((contact) => ({
+          id: crypto.randomUUID(),
+          group_id: group.id,
+          profile_id: contact.linked_profile_id,
+          contact_id: contact.id,
+          display_name: contact.name,
+          role: "member",
+          status: contact.linked_profile_id ? "active" : "invited",
+          created_at: new Date().toISOString(),
+        }))
+      : await Promise.all(
+          memberContacts.map((contact) =>
+            addSharedGroupMember({
+              group_id: group.id,
+              display_name: contact.name,
+              profile_id: contact.linked_profile_id,
+              contact_id: contact.id,
+            }),
+          ),
+        );
+    setSharedGroups((current) => [group, ...current]);
+    setSelectedSharedGroupId(group.id);
+    setSharedLedger({
+      members: [admin, ...members],
+      expenses: [],
+      splits: [],
+      payments: [],
+      settlements: [],
+    });
+    if (!demoMode) await refreshSharedLedger(group.id);
+    setSharedGroupModalOpen(false);
+  }
+  async function saveSharedExpense(input: {
+    expense: Pick<
+      SharedExpense,
+      | "title"
+      | "description"
+      | "amount"
+      | "occurred_on"
+      | "split_method"
+      | "metadata"
+    >;
+    allocations: Array<{ member_id: string; allocation_value: number }>;
+  }) {
+    if (!selectedSharedGroupId || !sharedLedger) return;
+    const expense = demoMode
+      ? {
+          ...input.expense,
+          id: crypto.randomUUID(),
+          group_id: selectedSharedGroupId,
+          created_by: profile?.id || "demo-owner",
+          status: "open" as const,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        }
+      : await createSharedExpense({
+          ...input.expense,
+          group_id: selectedSharedGroupId,
+        });
+    let splits: SharedExpenseSplit[];
+    if (demoMode) {
+      const values = input.allocations.map((item) => item.allocation_value);
+      const totalValue = values.reduce((sum, value) => sum + value, 0) || 1;
+      splits = input.allocations.map((item, index) => ({
+        id: crypto.randomUUID(),
+        expense_id: expense.id,
+        member_id: item.member_id,
+        allocation_value: item.allocation_value,
+        amount_due:
+          input.expense.split_method === "fixed"
+            ? item.allocation_value
+            : input.expense.split_method === "percentage"
+              ? Math.round((expense.amount * item.allocation_value) / 100)
+              : index === input.allocations.length - 1
+                ? expense.amount -
+                  input.allocations
+                    .slice(0, -1)
+                    .reduce(
+                      (sum, value) =>
+                        sum + Math.round((expense.amount * value.allocation_value) / totalValue),
+                      0,
+                    )
+                : Math.round((expense.amount * item.allocation_value) / totalValue),
+        calculated_at: new Date().toISOString(),
+        created_at: new Date().toISOString(),
+      }));
+    } else {
+      splits = await upsertSharedExpenseSplits(expense.id, input.allocations);
+    }
+    setSharedLedger((current) =>
+      current
+        ? {
+            ...current,
+            expenses: [expense, ...current.expenses],
+            splits: [...current.splits, ...splits],
+          }
+        : current,
+    );
+    setSharedExpenseModalOpen(false);
+  }
+  async function saveSharedPayment(
+    input: Pick<SharedExpensePayment, "expense_id" | "member_id" | "amount" | "paid_on" | "note">,
+  ) {
+    const payment = demoMode
+      ? {
+          ...input,
+          id: crypto.randomUUID(),
+          created_by: profile?.id || "demo-owner",
+          created_at: new Date().toISOString(),
+        }
+      : await addSharedExpensePayment(input);
+    setSharedLedger((current) =>
+      current ? { ...current, payments: [...current.payments, payment] } : current,
+    );
+    setSharedPaymentModalOpen(false);
+  }
+  async function saveSharedSettlement(
+    input: Pick<
+      SharedSettlement,
+      "expense_id" | "from_member_id" | "to_member_id" | "amount" | "settled_on" | "note"
+    >,
+  ) {
+    if (!selectedSharedGroupId) return;
+    const settlement = demoMode
+      ? {
+          ...input,
+          id: crypto.randomUUID(),
+          group_id: selectedSharedGroupId,
+          created_by: profile?.id || "demo-owner",
+          created_at: new Date().toISOString(),
+        }
+      : await addSharedSettlement({ ...input, group_id: selectedSharedGroupId });
+    setSharedLedger((current) =>
+      current
+        ? { ...current, settlements: [...current.settlements, settlement] }
+        : current,
+    );
+    setSharedSettlementModalOpen(false);
   }
   async function signOut() {
     if (demoMode) {
@@ -674,6 +1031,9 @@ function App() {
     setTransactions(demoTransactions);
     setGoals(demoGoals);
     setGoalEntries([]);
+    setContacts([]);
+    setSharedGroups([]);
+    setSharedLedger(null);
     setProfile({ id: "demo-owner", display_name: "Pablo", role: "owner" });
     setExcelModel(demoModel);
     setDemoMode(true);
@@ -728,6 +1088,12 @@ function App() {
             onClick={() => setScreen("cuentas")}
             icon={<WalletCards />}
             label="Cuentas"
+          />
+          <NavButton
+            active={screen === "compartidos"}
+            onClick={() => setScreen("compartidos")}
+            icon={<UsersRound />}
+            label="Compartidos"
           />
           <NavButton
             active={screen === "excel"}
@@ -812,11 +1178,13 @@ function App() {
             receipts={receipts}
             goals={goals}
             goalEntries={goalEntries}
+            contacts={contacts}
             onAdd={() => setTransactionModal({})}
             onGoalEntry={setGoalEntryModal}
             onGoalEdit={setGoalEditModal}
             onSavingsAdjust={setSavingsAdjustModal}
             onGoalHistory={setGoalHistoryModal}
+            onGoalCreate={() => setGoalCreateModalOpen(true)}
             onSeeAll={() => setScreen("movimientos")}
           />
         )}
@@ -844,6 +1212,19 @@ function App() {
                 action: kind === "income" ? "add" : "withdraw",
               })
             }
+          />
+        )}
+        {screen === "compartidos" && (
+          <SharedExpensesModule
+            groups={sharedGroups}
+            selectedGroupId={selectedSharedGroupId}
+            ledger={sharedLedger}
+            loading={sharedLoading}
+            onSelectGroup={setSelectedSharedGroupId}
+            onNewGroup={() => setSharedGroupModalOpen(true)}
+            onNewExpense={() => setSharedExpenseModalOpen(true)}
+            onNewPayment={() => setSharedPaymentModalOpen(true)}
+            onNewSettlement={() => setSharedSettlementModalOpen(true)}
           />
         )}
         {screen === "excel" && (
@@ -889,14 +1270,15 @@ function App() {
           label="Cuentas"
         />
         <NavButton
-          active={screen === "excel"}
-          onClick={() => setScreen("excel")}
-          icon={<FileSpreadsheet />}
-          label="Excel"
+          active={screen === "compartidos"}
+          onClick={() => setScreen("compartidos")}
+          icon={<UsersRound />}
+          label="Grupos"
         />
       </nav>
       {transactionModal && (
         <TransactionModal
+          userId={profile?.id || "demo-owner"}
           accounts={accounts}
           categories={categories}
           initialAccountId={transactionModal.accountId}
@@ -908,6 +1290,7 @@ function App() {
       )}
       {accountModal && (
         <AccountModal
+          userId={profile?.id || "demo-owner"}
           account={accountModal === "new" ? undefined : accountModal}
           onClose={() => setAccountModal(null)}
           onSave={saveAccount}
@@ -915,6 +1298,7 @@ function App() {
       )}
       {goalEntryModal && (
         <GoalEntryModal
+          userId={profile?.id || "demo-owner"}
           goal={goalEntryModal}
           onClose={() => setGoalEntryModal(null)}
           onSave={saveGoalEntry}
@@ -922,13 +1306,16 @@ function App() {
       )}
       {goalEditModal && (
         <GoalEditModal
+          userId={profile?.id || "demo-owner"}
           goal={goalEditModal}
+          contacts={contacts}
           onClose={() => setGoalEditModal(null)}
           onSave={saveGoalConfig}
         />
       )}
       {savingsAdjustModal && (
         <SavingsAdjustModal
+          userId={profile?.id || "demo-owner"}
           goal={savingsAdjustModal}
           currentTotal={goalEntries
             .filter((entry) => entry.goal_id === savingsAdjustModal.id)
@@ -944,6 +1331,47 @@ function App() {
             (entry) => entry.goal_id === goalHistoryModal.id,
           )}
           onClose={() => setGoalHistoryModal(null)}
+        />
+      )}
+      {goalCreateModalOpen && (
+        <GoalCreateModal
+          userId={profile?.id || "demo-owner"}
+          onClose={() => setGoalCreateModalOpen(false)}
+          onSave={saveNewGoal}
+          contacts={contacts}
+          onCreateContact={saveContact}
+        />
+      )}
+      {sharedGroupModalOpen && (
+        <SharedGroupModal
+          userId={profile?.id || "demo-owner"}
+          contacts={contacts}
+          onClose={() => setSharedGroupModalOpen(false)}
+          onSave={saveSharedGroup}
+        />
+      )}
+      {sharedExpenseModalOpen && sharedLedger && (
+        <SharedExpenseModal
+          userId={profile?.id || "demo-owner"}
+          members={sharedLedger.members}
+          onClose={() => setSharedExpenseModalOpen(false)}
+          onSave={saveSharedExpense}
+        />
+      )}
+      {sharedPaymentModalOpen && sharedLedger && (
+        <SharedPaymentModal
+          userId={profile?.id || "demo-owner"}
+          ledger={sharedLedger}
+          onClose={() => setSharedPaymentModalOpen(false)}
+          onSave={saveSharedPayment}
+        />
+      )}
+      {sharedSettlementModalOpen && sharedLedger && (
+        <SharedSettlementModal
+          userId={profile?.id || "demo-owner"}
+          members={sharedLedger.members}
+          onClose={() => setSharedSettlementModalOpen(false)}
+          onSave={saveSharedSettlement}
         />
       )}
     </div>
@@ -1031,11 +1459,13 @@ function Dashboard({
   receipts,
   goals,
   goalEntries,
+  contacts,
   onAdd,
   onGoalEntry,
   onGoalEdit,
   onSavingsAdjust,
   onGoalHistory,
+  onGoalCreate,
   onSeeAll,
 }: {
   totals: { income: number; expense: number; balance: number };
@@ -1047,11 +1477,13 @@ function Dashboard({
   receipts: TransactionReceipt[];
   goals: FinancialGoal[];
   goalEntries: GoalEntry[];
+  contacts: FinancialContact[];
   onAdd: () => void;
   onGoalEntry: (goal: FinancialGoal) => void;
   onGoalEdit: (goal: FinancialGoal) => void;
   onSavingsAdjust: (goal: FinancialGoal) => void;
   onGoalHistory: (goal: FinancialGoal) => void;
+  onGoalCreate: () => void;
   onSeeAll: () => void;
 }) {
   const recent = transactions.slice(0, 5);
@@ -1169,10 +1601,12 @@ function Dashboard({
       <GoalsPanel
         goals={goals}
         entries={goalEntries}
+        contacts={contacts}
         onEntry={onGoalEntry}
         onEdit={onGoalEdit}
         onSavingsAdjust={onSavingsAdjust}
         onHistory={onGoalHistory}
+        onCreate={onGoalCreate}
       />
       <section className="card recent-card">
         <div className="section-heading">
@@ -1192,31 +1626,58 @@ function Dashboard({
   );
 }
 
+function planKindLabel(kind: GoalKind) {
+  const labels: Record<GoalKind, string> = {
+    savings: "Plan de ahorro",
+    installment: "Plan de cuotas",
+    purchase_installments: "Compra a cuotas",
+    loan_receivable: "Préstamo por cobrar",
+    debt_payable: "Deuda por pagar",
+    custom: "Plan personalizado",
+  };
+  return labels[kind];
+}
+
+function planStatusLabel(status: NonNullable<FinancialGoal["status"]>) {
+  return {
+    active: "Activo",
+    paused: "Pausado",
+    completed: "Completado",
+    cancelled: "Cancelado",
+  }[status];
+}
+
 function GoalsPanel({
   goals,
   entries,
+  contacts,
   onEntry,
   onEdit,
   onSavingsAdjust,
   onHistory,
+  onCreate,
 }: {
   goals: FinancialGoal[];
   entries: GoalEntry[];
+  contacts: FinancialContact[];
   onEntry: (goal: FinancialGoal) => void;
   onEdit: (goal: FinancialGoal) => void;
   onSavingsAdjust: (goal: FinancialGoal) => void;
   onHistory: (goal: FinancialGoal) => void;
+  onCreate: () => void;
 }) {
   return (
     <section className="goals-panel">
       <div className="goals-heading">
         <div>
-          <p className="eyebrow">PLAN FINANCIERO</p>
-          <h3>Cuotas y ahorro</h3>
+          <p className="eyebrow">PLANES FINANCIEROS</p>
+          <h3>Ahorros, cuotas, préstamos y deudas</h3>
         </div>
-        <p>Dos objetivos distintos, un progreso claro.</p>
+        <button className="compact-primary" onClick={onCreate}>
+          <Plus size={17} /> Nuevo plan
+        </button>
       </div>
-      <div className="goals-grid">
+      {goals.length ? <div className="goals-grid">
         {goals.map((goal) => {
           const paid = entries
             .filter((entry) => entry.goal_id === goal.id)
@@ -1225,7 +1686,10 @@ function GoalsPanel({
             0,
             Math.min(100, (paid / goal.target_amount) * 100),
           );
-          const isInstallment = goal.kind === "installment";
+          const isInstallment = ["installment", "purchase_installments", "debt_payable"].includes(goal.kind);
+          const counterparty = contacts.find(
+            (contact) => contact.id === goal.counterparty_contact_id,
+          );
           return (
             <article
               className={`goal-card ${goal.kind}`}
@@ -1234,11 +1698,11 @@ function GoalsPanel({
             >
               <div className="goal-top">
                 <span className="goal-icon">
-                  {isInstallment ? <CarFront /> : <Gamepad2 />}
+                  {goal.kind === "savings" ? <Gamepad2 /> : <HandCoins />}
                 </span>
                 <div>
                   <small>
-                    {isInstallment ? "CUOTAS SIN INTERESES" : "PLAN DE AHORRO"}
+                    {planKindLabel(goal.kind).toLocaleUpperCase("es")}
                   </small>
                   <h4>{goal.name}</h4>
                 </div>
@@ -1254,6 +1718,13 @@ function GoalsPanel({
                 <strong>{money.format(paid)}</strong>
                 <span>de {money.format(goal.target_amount)}</span>
               </div>
+              <div className="plan-meta-row">
+                <span className={`plan-status ${goal.status || "active"}`}>
+                  {planStatusLabel(goal.status || "active")}
+                </span>
+                {counterparty && <span>{counterparty.name}</span>}
+                {goal.due_date && <span>Hasta {shortDate.format(toDate(goal.due_date))}</span>}
+              </div>
               <div className="goal-progress">
                 <i>
                   <em style={{ width: `${percentage}%` }} />
@@ -1268,16 +1739,20 @@ function GoalsPanel({
               </div>
               <div className="goal-plan">
                 <span>
-                  {isInstallment ? "Cuota planeada" : "Ahorro sugerido"}
+                  {goal.kind === "savings" ? "Aporte sugerido" : "Cuota sugerida"}
                 </span>
                 <b>{money.format(goal.planned_amount)}</b>
               </div>
               <div className="goal-actions">
                 <button className="goal-register" onClick={() => onEntry(goal)}>
                   <Plus size={17} />{" "}
-                  {isInstallment ? "Registrar cuota" : "Registrar ahorro"}
+                  {goal.kind === "savings"
+                    ? "Registrar aporte"
+                    : goal.kind === "loan_receivable"
+                      ? "Registrar cobro"
+                      : "Registrar pago"}
                 </button>
-                {!isInstallment && (
+                {goal.kind === "savings" && (
                   <button
                     className="goal-register goal-adjust"
                     onClick={() => onSavingsAdjust(goal)}
@@ -1295,9 +1770,179 @@ function GoalsPanel({
             </article>
           );
         })}
-      </div>
+      </div> : (
+        <div className="plans-empty">
+          <EmptyState text="Todavía no tienes planes financieros." />
+          <button className="compact-primary" onClick={onCreate}>
+            <Plus size={17} /> Nuevo plan
+          </button>
+        </div>
+      )}
     </section>
   );
+}
+
+function SharedExpensesModule({
+  groups,
+  selectedGroupId,
+  ledger,
+  loading,
+  onSelectGroup,
+  onNewGroup,
+  onNewExpense,
+  onNewPayment,
+  onNewSettlement,
+}: {
+  groups: SharedExpenseGroup[];
+  selectedGroupId: string;
+  ledger: SharedLedger | null;
+  loading: boolean;
+  onSelectGroup: (id: string) => void;
+  onNewGroup: () => void;
+  onNewExpense: () => void;
+  onNewPayment: () => void;
+  onNewSettlement: () => void;
+}) {
+  const memberName = (id: string) =>
+    ledger?.members.find((member) => member.id === id)?.display_name || "Participante";
+  const balances = (ledger?.members || []).map((member) => {
+    const due = (ledger?.splits || [])
+      .filter((split) => split.member_id === member.id)
+      .reduce((sum, split) => sum + split.amount_due, 0);
+    const paid = (ledger?.payments || [])
+      .filter((payment) => payment.member_id === member.id)
+      .reduce((sum, payment) => sum + payment.amount, 0);
+    const settled = (ledger?.settlements || []).reduce(
+      (sum, settlement) =>
+        sum +
+        (settlement.from_member_id === member.id ? settlement.amount : 0) -
+        (settlement.to_member_id === member.id ? settlement.amount : 0),
+      0,
+    );
+    return { member, balance: due - paid - settled };
+  });
+  const admin = ledger?.members.find((member) => member.role === "admin");
+  const transfers = calculateSharedTransfers(balances, admin || null);
+
+  return (
+    <section className="shared-module">
+      <div className="shared-hero card">
+        <div>
+          <p className="eyebrow">GASTOS COMPARTIDOS</p>
+          <h3>Cuentas claras entre todos</h3>
+          <p>Reparte gastos, registra aportes reales y controla pagos parciales.</p>
+        </div>
+        <button className="compact-primary" onClick={onNewGroup}>
+          <Plus size={17} /> Nuevo grupo
+        </button>
+      </div>
+      {groups.length ? (
+        <>
+          <div className="shared-toolbar card">
+            <label>
+              Grupo
+              <span className="select-wrap">
+                <select value={selectedGroupId} onChange={(event) => onSelectGroup(event.target.value)}>
+                  {groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
+                </select>
+                <ChevronDown />
+              </span>
+            </label>
+            <div className="shared-actions">
+              <button onClick={onNewExpense}><Plus size={16} /> Gasto</button>
+              <button onClick={onNewPayment}><HandCoins size={16} /> Aporte</button>
+              <button onClick={onNewSettlement}><ArrowUpRight size={16} /> Pago entre personas</button>
+            </div>
+          </div>
+          {loading ? <EmptyState text="Cargando el grupo…" /> : ledger && (
+            <div className="shared-layout">
+              <section className="card shared-summary">
+                <div className="section-heading"><div><p className="eyebrow">RESUMEN</p><h3>Quién debe a quién</h3></div></div>
+                <div className="shared-balance-list">
+                  {transfers.map((transfer, index) => (
+                    <div key={`${transfer.from.id}-${transfer.to.id}-${index}`}>
+                      <span><b>{transfer.from.display_name}</b> debe a {transfer.to.display_name}</span>
+                      <strong>{money.format(transfer.amount)}</strong>
+                    </div>
+                  ))}
+                  {!transfers.length && <EmptyState text="No hay saldos pendientes." />}
+                </div>
+              </section>
+              <section className="card shared-expenses-list">
+                <div className="section-heading"><div><p className="eyebrow">DETALLE</p><h3>Gastos del grupo</h3></div></div>
+                {ledger.expenses.length ? ledger.expenses.map((expense) => {
+                  const splits = ledger.splits.filter((split) => split.expense_id === expense.id);
+                  const paid = ledger.payments.filter((payment) => payment.expense_id === expense.id).reduce((sum, payment) => sum + payment.amount, 0);
+                  const settled = paid >= expense.amount;
+                  return (
+                    <article className="shared-expense-card" key={expense.id}>
+                      <div><b>{expense.title}</b><span>{shortDate.format(toDate(expense.occurred_on))} · {splitMethodLabel(expense.split_method)}</span></div>
+                      <strong>{money.format(expense.amount)}</strong>
+                      <span className={`shared-state ${settled ? "settled" : expense.status}`}>{settled ? "Pagado" : expense.status === "void" ? "Anulado" : "Pendiente"}</span>
+                      <div className="shared-split-chips">
+                        {splits.map((split) => <span key={split.id}>{memberName(split.member_id)}: {money.format(split.amount_due)}</span>)}
+                      </div>
+                      {typeof expense.metadata?.receipt_name === "string" && <small>Comprobante: {expense.metadata.receipt_name}</small>}
+                    </article>
+                  );
+                }) : <EmptyState text="Aún no hay gastos en este grupo." />}
+              </section>
+            </div>
+          )}
+        </>
+      ) : (
+        <div className="card shared-empty"><EmptyState text="Crea un grupo y añade todos los participantes que necesites." /><button className="compact-primary" onClick={onNewGroup}>Nuevo grupo</button></div>
+      )}
+    </section>
+  );
+}
+
+function calculateSharedTransfers(
+  balances: Array<{ member: SharedGroupMember; balance: number }>,
+  fallbackRecipient: SharedGroupMember | null,
+) {
+  const debtors = balances
+    .filter((item) => item.balance > 0.5)
+    .map((item) => ({ ...item, remaining: item.balance }))
+    .sort((left, right) => right.remaining - left.remaining);
+  const creditors = balances
+    .filter((item) => item.balance < -0.5)
+    .map((item) => ({ ...item, remaining: -item.balance }))
+    .sort((left, right) => right.remaining - left.remaining);
+  const transfers: Array<{
+    from: SharedGroupMember;
+    to: SharedGroupMember;
+    amount: number;
+  }> = [];
+  let debtorIndex = 0;
+  let creditorIndex = 0;
+  while (debtorIndex < debtors.length && creditorIndex < creditors.length) {
+    const debtor = debtors[debtorIndex];
+    const creditor = creditors[creditorIndex];
+    const amount = Math.round(Math.min(debtor.remaining, creditor.remaining));
+    if (amount > 0) transfers.push({ from: debtor.member, to: creditor.member, amount });
+    debtor.remaining -= amount;
+    creditor.remaining -= amount;
+    if (debtor.remaining <= 0.5) debtorIndex += 1;
+    if (creditor.remaining <= 0.5) creditorIndex += 1;
+  }
+  if (fallbackRecipient) {
+    for (; debtorIndex < debtors.length; debtorIndex += 1) {
+      const debtor = debtors[debtorIndex];
+      if (debtor.remaining > 0.5 && debtor.member.id !== fallbackRecipient.id) {
+        transfers.push({
+          from: debtor.member,
+          to: fallbackRecipient,
+          amount: Math.round(debtor.remaining),
+        });
+      }
+    }
+  }
+  return transfers;
+}
+
+function splitMethodLabel(method: SharedSplitMethod) {
+  return { equal: "Partes iguales", percentage: "Porcentaje", shares: "Participaciones", fixed: "Valores fijos" }[method];
 }
 
 function Movements({
@@ -1978,6 +2623,7 @@ function EmptyState({ text }: { text: string }) {
 }
 
 function TransactionModal({
+  userId,
   accounts,
   categories,
   initialAccountId,
@@ -1986,6 +2632,7 @@ function TransactionModal({
   onClose,
   onSave,
 }: {
+  userId: string;
   accounts: Account[];
   categories: Category[];
   initialAccountId?: string;
@@ -1997,43 +2644,60 @@ function TransactionModal({
   const cameraInputRef = useRef<HTMLInputElement>(null),
     galleryInputRef = useRef<HTMLInputElement>(null),
     previewUrlRef = useRef("");
-  const [kind, setKind] = useState<TransactionKind>(initialKind || "expense"),
-    [accountId, setAccountId] = useState(
-      accounts.some((account) => account.id === initialAccountId)
-        ? initialAccountId || ""
-        : accounts[0]?.id || "",
-    ),
-    [categoryId, setCategoryId] = useState("");
-  const [amount, setAmount] = useState<number | null>(null),
-    [description, setDescription] = useState(""),
-    [date, setDate] = useState(todayIso),
-    [note, setNote] = useState(""),
-    [receiptFile, setReceiptFile] = useState<File | null>(null),
+  const defaultAccountId = accounts.some(
+    (account) => account.id === initialAccountId,
+  )
+    ? initialAccountId || ""
+    : accounts[0]?.id || "";
+  const initialDraft = {
+    kind: initialKind || ("expense" as TransactionKind),
+    accountId: defaultAccountId,
+    categoryId: "",
+    amount: null as number | null,
+    description: "",
+    date: todayIso,
+    note: "",
+    hadReceipt: false,
+  };
+  const { draft, patchDraft, clearDraft, discardDraft } = useFormDraft(
+    userId,
+    `transaction:${action || "add"}:${initialAccountId || "general"}`,
+    initialDraft,
+  );
+  const [receiptFile, setReceiptFile] = useState<File | null>(null),
     [receiptPreview, setReceiptPreview] = useState(""),
     [fileError, setFileError] = useState(""),
     [submitError, setSubmitError] = useState(""),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    [ocrBusy, setOcrBusy] = useState(false),
+    [ocrProgress, setOcrProgress] = useState(0),
+    [ocrProposal, setOcrProposal] = useState<ReceiptRecognitionProposal | null>(null),
+    [ocrError, setOcrError] = useState("");
   useModalBehavior(onClose);
   useEffect(() => {
     return () => {
       if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
     };
   }, []);
-  const visibleCategories = categories.filter((item) => item.kind === kind);
-  const selectedAccount = accounts.find((account) => account.id === accountId);
+  const visibleCategories = categories.filter(
+    (item) => item.kind === draft.kind,
+  );
+  const selectedAccount = accounts.find(
+    (account) => account.id === draft.accountId,
+  );
   const modalEyebrow = action
-    ? kind === "income"
+    ? draft.kind === "income"
       ? "AGREGAR DINERO"
       : "RETIRAR DINERO"
     : "NUEVO REGISTRO";
   const modalTitle = action
-    ? kind === "income"
+    ? draft.kind === "income"
       ? `Agregar dinero a ${selectedAccount?.name || "la cuenta"}`
       : `Retirar dinero de ${selectedAccount?.name || "la cuenta"}`
     : "Registrar movimiento";
   function chooseKind(value: TransactionKind) {
-    setKind(value);
-    setCategoryId("");
+    patchDraft("kind", value);
+    patchDraft("categoryId", "");
   }
   function chooseReceipt(file?: File) {
     setFileError("");
@@ -2050,35 +2714,86 @@ function TransactionModal({
     previewUrlRef.current = URL.createObjectURL(file);
     setReceiptPreview(previewUrlRef.current);
     setReceiptFile(file);
+    patchDraft("hadReceipt", true);
+    void analyzeReceipt(file);
   }
-  function removeReceipt() {
+  async function analyzeReceipt(file: File) {
+    setOcrBusy(true);
+    setOcrProgress(0);
+    setOcrError("");
+    setOcrProposal(null);
+    try {
+      const proposal = await recognizeTransferReceipt(file, {
+        onProgress: ({ progress }) => setOcrProgress(Math.round(progress * 100)),
+      });
+      setOcrProposal(proposal);
+      if (proposal.amountCop.value) patchDraft("amount", proposal.amountCop.value);
+      if (proposal.occurredOn.value) patchDraft("date", proposal.occurredOn.value);
+      const providerName = !proposal.provider.value || proposal.provider.value === "other"
+        ? "transferencia"
+        : proposal.provider.value;
+      const matchingAccount = accounts.find((account) =>
+        account.name.toLocaleLowerCase("es").includes(providerName.toLocaleLowerCase("es")),
+      );
+      if (matchingAccount) patchDraft("accountId", matchingAccount.id);
+      if (!draft.description.trim()) {
+        patchDraft("description", `Transferencia ${providerName}`);
+      }
+      const details = [
+        proposal.reference.value ? `Ref. ${proposal.reference.value}` : "",
+        proposal.sender.value ? `De: ${proposal.sender.value}` : "",
+        proposal.recipient.value ? `Para: ${proposal.recipient.value}` : "",
+      ].filter(Boolean).join(" · ");
+      if (details && !draft.note.trim()) patchDraft("note", details);
+      const stored = JSON.parse(localStorage.getItem(`mis-cuentas:receipt-hashes:${userId}`) || "[]") as string[];
+      if (stored.includes(proposal.fingerprint.fileHash)) {
+        setOcrError("Este mismo comprobante ya fue usado antes. Revísalo para evitar un movimiento duplicado.");
+      }
+    } catch (reason) {
+      console.error("No se pudo leer el comprobante", reason);
+      setOcrError("No pudimos leer esta imagen. Puedes completar el formulario manualmente.");
+    } finally {
+      setOcrBusy(false);
+    }
+  }
+  function removeReceipt(updateDraft = true) {
     if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
     previewUrlRef.current = "";
     setReceiptPreview("");
     setReceiptFile(null);
+    setOcrProposal(null);
+    setOcrError("");
+    setOcrProgress(0);
+    if (updateDraft) patchDraft("hadReceipt", false);
     setFileError("");
     if (cameraInputRef.current) cameraInputRef.current.value = "";
     if (galleryInputRef.current) galleryInputRef.current.value = "";
   }
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (amount === null || amount <= 0) return;
+    if (draft.amount === null || draft.amount <= 0) return;
     setBusy(true);
     setSubmitError("");
     try {
       await onSave(
         {
-          kind,
-          account_id: accountId,
-          category_id: categoryId || null,
-          amount,
-          description: description.trim(),
-          note: note.trim() || null,
-          occurred_on: date,
+          kind: draft.kind,
+          account_id: draft.accountId,
+          category_id: draft.categoryId || null,
+          amount: draft.amount,
+          description: draft.description.trim(),
+          note: draft.note.trim() || null,
+          occurred_on: draft.date,
           source_import_id: null,
         },
         receiptFile || undefined,
       );
+      if (ocrProposal?.fingerprint.fileHash) {
+        const key = `mis-cuentas:receipt-hashes:${userId}`;
+        const stored = JSON.parse(localStorage.getItem(key) || "[]") as string[];
+        localStorage.setItem(key, JSON.stringify([...new Set([ocrProposal.fingerprint.fileHash, ...stored])].slice(0, 200)));
+      }
+      clearDraft();
     } catch (reason) {
       console.error("No se pudo guardar el movimiento", reason);
       setSubmitError("No pudimos guardar el movimiento. Intenta de nuevo.");
@@ -2087,7 +2802,12 @@ function TransactionModal({
     }
   }
   return (
-    <div className="modal-backdrop">
+    <div
+      className="modal-backdrop"
+      onPointerDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
       <section
         className="modal"
         role="dialog"
@@ -2110,13 +2830,13 @@ function TransactionModal({
         </div>
         <div className="kind-toggle">
           <button
-            className={kind === "expense" ? "active" : ""}
+            className={draft.kind === "expense" ? "active" : ""}
             onClick={() => chooseKind("expense")}
           >
             Gasto
           </button>
           <button
-            className={kind === "income" ? "active" : ""}
+            className={draft.kind === "income" ? "active" : ""}
             onClick={() => chooseKind("income")}
           >
             Ingreso
@@ -2127,8 +2847,8 @@ function TransactionModal({
             Monto
             <MoneyInput
               min={1}
-              value={amount}
-              onValueChange={setAmount}
+              value={draft.amount}
+              onValueChange={(value) => patchDraft("amount", value)}
               placeholder="$ 0"
               required
             />
@@ -2137,8 +2857,8 @@ function TransactionModal({
             Descripción
             <input
               maxLength={160}
-              value={description}
-              onChange={(event) => setDescription(event.target.value)}
+              value={draft.description}
+              onChange={(event) => patchDraft("description", event.target.value)}
               required
             />
           </label>
@@ -2147,8 +2867,8 @@ function TransactionModal({
               Cuenta
               <span className="select-wrap">
                 <select
-                  value={accountId}
-                  onChange={(event) => setAccountId(event.target.value)}
+                  value={draft.accountId}
+                  onChange={(event) => patchDraft("accountId", event.target.value)}
                   required
                 >
                   {accounts.map((account) => (
@@ -2164,8 +2884,8 @@ function TransactionModal({
               Categoría
               <span className="select-wrap">
                 <select
-                  value={categoryId}
-                  onChange={(event) => setCategoryId(event.target.value)}
+                  value={draft.categoryId}
+                  onChange={(event) => patchDraft("categoryId", event.target.value)}
                 >
                   <option value="">Sin categoría</option>
                   {visibleCategories.map((category) => (
@@ -2182,8 +2902,8 @@ function TransactionModal({
             Fecha
             <input
               type="date"
-              value={date}
-              onChange={(event) => setDate(event.target.value)}
+              value={draft.date}
+              onChange={(event) => patchDraft("date", event.target.value)}
               required
             />
           </label>
@@ -2191,15 +2911,15 @@ function TransactionModal({
             Nota opcional
             <textarea
               maxLength={500}
-              value={note}
-              onChange={(event) => setNote(event.target.value)}
+              value={draft.note}
+              onChange={(event) => patchDraft("note", event.target.value)}
             />
           </label>
           <fieldset className="receipt-fieldset">
             <legend>Comprobante (opcional)</legend>
             <p>
-              Adjunta una foto si quieres. Confirma tú mismo los datos antes de
-              guardar; la aplicación no los completa automáticamente.
+              Adjunta una captura: se procesa en este dispositivo y propone
+              monto, fecha, cuenta y referencia. Confirma todo antes de guardar.
             </p>
             {!receiptFile ? (
               <div className="receipt-picker-actions">
@@ -2228,7 +2948,7 @@ function TransactionModal({
                 <button
                   type="button"
                   className="receipt-remove"
-                  onClick={removeReceipt}
+                  onClick={() => removeReceipt()}
                 >
                   <Trash2 size={15} /> Quitar
                 </button>
@@ -2254,19 +2974,61 @@ function TransactionModal({
                 {fileError}
               </span>
             )}
+            {ocrBusy && (
+              <div className="ocr-status" role="status">
+                <span>Leyendo comprobante… {ocrProgress}%</span>
+                <progress max="100" value={ocrProgress} />
+              </div>
+            )}
+            {ocrProposal && !ocrBusy && (
+              <div className="ocr-proposal">
+                <b>Datos propuestos · confirma antes de guardar</b>
+                <span>
+                  {ocrProposal.provider.value === "other" ? "Entidad no identificada" : ocrProposal.provider.value}
+                  {ocrProposal.reference.value ? ` · Ref. ${ocrProposal.reference.value}` : ""}
+                  {` · Confianza ${Math.round(ocrProposal.confidence * 100)}%`}
+                </span>
+                {ocrProposal.warnings.slice(0, 2).map((warning) => <small key={warning}>{warning}</small>)}
+              </div>
+            )}
+            {ocrError && <span className="receipt-error" role="alert">{ocrError}</span>}
             <small>JPG, PNG o WebP · máximo 5 MB</small>
+            {!receiptFile && draft.hadReceipt && (
+              <span className="receipt-reattach-note">
+                El archivo no se guarda en el borrador. Vuelve a adjuntar el
+                comprobante antes de guardar.
+              </span>
+            )}
           </fieldset>
           {submitError && (
             <p className="form-error" role="alert">
               {submitError}
             </p>
           )}
-          <button
-            className="primary-button"
-            disabled={busy || !accountId || amount === null || amount <= 0}
-          >
-            {busy ? "Guardando…" : "Guardar movimiento"}
-          </button>
+          <div className="draft-form-actions">
+            <button
+              type="button"
+              className="draft-discard-button"
+              onClick={() => {
+                removeReceipt(false);
+                discardDraft();
+              }}
+              disabled={busy}
+            >
+              Descartar
+            </button>
+            <button
+              className="primary-button"
+              disabled={
+                busy ||
+                !draft.accountId ||
+                draft.amount === null ||
+                draft.amount <= 0
+              }
+            >
+              {busy ? "Guardando…" : "Guardar movimiento"}
+            </button>
+          </div>
         </form>
       </section>
     </div>
@@ -2279,41 +3041,56 @@ function formatFileSize(bytes: number) {
 }
 
 function GoalEntryModal({
+  userId,
   goal,
   onClose,
   onSave,
 }: {
+  userId: string;
   goal: FinancialGoal;
   onClose: () => void;
   onSave: (
     input: Pick<GoalEntry, "goal_id" | "amount" | "occurred_on" | "note">,
   ) => Promise<void>;
 }) {
-  const [amount, setAmount] = useState<number | null>(
-      goal.planned_amount || null,
-    ),
-    [date, setDate] = useState(todayIso),
-    [note, setNote] = useState(""),
-    [busy, setBusy] = useState(false);
+  const { draft, patchDraft, clearDraft, discardDraft } = useFormDraft(
+    userId,
+    `goal-entry:${goal.id}`,
+    {
+      amount: goal.planned_amount || (null as number | null),
+      date: todayIso,
+      note: "",
+    },
+  );
+  const [busy, setBusy] = useState(false),
+    [receiptFile, setReceiptFile] = useState<File | null>(null);
   useModalBehavior(onClose);
-  const isInstallment = goal.kind === "installment";
+  const isInstallment = ["installment", "purchase_installments", "debt_payable"].includes(goal.kind);
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (amount === null || amount <= 0) return;
+    if (draft.amount === null || draft.amount <= 0) return;
     setBusy(true);
     try {
       await onSave({
         goal_id: goal.id,
-        amount,
-        occurred_on: date,
-        note: note.trim() || null,
+        amount: draft.amount,
+        occurred_on: draft.date,
+        note: [draft.note.trim(), receiptFile ? `Comprobante: ${receiptFile.name}` : ""]
+          .filter(Boolean)
+          .join(" · ") || null,
       });
+      clearDraft();
     } finally {
       setBusy(false);
     }
   }
   return (
-    <div className="modal-backdrop">
+    <div
+      className="modal-backdrop"
+      onPointerDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
       <section
         className="modal goal-modal"
         role="dialog"
@@ -2323,10 +3100,10 @@ function GoalEntryModal({
         <div className="modal-header">
           <div>
             <p className="eyebrow">
-              {isInstallment ? "NUEVA CUOTA" : "NUEVO AHORRO"}
+              {goal.kind === "savings" ? "NUEVO APORTE" : "NUEVO PAGO"}
             </p>
             <h3 id="goal-entry-modal-title">
-              {isInstallment ? "Registrar cuota" : "Registrar ahorro"} ·{" "}
+              {goal.kind === "savings" ? "Registrar aporte" : goal.kind === "loan_receivable" ? "Registrar cobro" : "Registrar pago"} ·{" "}
               {goal.name}
             </h3>
           </div>
@@ -2351,17 +3128,26 @@ function GoalEntryModal({
             Monto
             <MoneyInput
               min={1}
-              value={amount}
-              onValueChange={setAmount}
+              value={draft.amount}
+              onValueChange={(value) => patchDraft("amount", value)}
               required
             />
+          </label>
+          <label className="shared-receipt">
+            Comprobante opcional
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={(event) => setReceiptFile(event.target.files?.[0] || null)}
+            />
+            <small>{receiptFile ? receiptFile.name : "El archivo no se guarda en el borrador."}</small>
           </label>
           <label>
             Fecha
             <input
               type="date"
-              value={date}
-              onChange={(event) => setDate(event.target.value)}
+              value={draft.date}
+              onChange={(event) => patchDraft("date", event.target.value)}
               required
             />
           </label>
@@ -2369,23 +3155,35 @@ function GoalEntryModal({
             Nota opcional
             <textarea
               maxLength={300}
-              value={note}
-              onChange={(event) => setNote(event.target.value)}
+              value={draft.note}
+              onChange={(event) => patchDraft("note", event.target.value)}
               placeholder={
                 isInstallment ? "Ej. Cuota de enero" : "Ej. Ahorro de quincena"
               }
             />
           </label>
-          <button
-            className="primary-button"
-            disabled={busy || amount === null || amount <= 0}
-          >
-            {busy
-              ? "Guardando…"
-              : isInstallment
-                ? "Guardar cuota"
-                : "Guardar ahorro"}
-          </button>
+          <div className="draft-form-actions">
+            <button
+              type="button"
+              className="draft-discard-button"
+              onClick={discardDraft}
+              disabled={busy}
+            >
+              Descartar
+            </button>
+            <button
+              className="primary-button"
+              disabled={
+                busy || draft.amount === null || draft.amount <= 0
+              }
+            >
+              {busy
+                ? "Guardando…"
+                : isInstallment
+                  ? "Guardar pago"
+                  : "Guardar aporte"}
+            </button>
+          </div>
         </form>
       </section>
     </div>
@@ -2410,7 +3208,12 @@ function GoalHistoryModal({
   const isInstallment = goal.kind === "installment";
 
   return (
-    <div className="modal-backdrop">
+    <div
+      className="modal-backdrop"
+      onPointerDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
       <section
         className="modal goal-modal goal-history-modal"
         role="dialog"
@@ -2481,11 +3284,13 @@ function GoalHistoryModal({
 }
 
 function SavingsAdjustModal({
+  userId,
   goal,
   currentTotal,
   onClose,
   onSave,
 }: {
+  userId: string;
   goal: FinancialGoal;
   currentTotal: number;
   onClose: () => void;
@@ -2495,20 +3300,30 @@ function SavingsAdjustModal({
     occurredOn: string,
   ) => Promise<void>;
 }) {
-  const [total, setTotal] = useState<number | null>(currentTotal),
-    [date, setDate] = useState(todayIso),
-    [busy, setBusy] = useState(false),
+  const { draft, patchDraft, clearDraft, discardDraft } = useFormDraft(
+    userId,
+    `savings-adjust:${goal.id}`,
+    { total: currentTotal as number | null, date: todayIso },
+  );
+  const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   useModalBehavior(onClose);
-  const difference = total === null ? null : total - currentTotal;
+  const difference =
+    draft.total === null ? null : draft.total - currentTotal;
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (total === null || total < 0 || total > MAX_COP_AMOUNT) return;
+    if (
+      draft.total === null ||
+      draft.total < 0 ||
+      draft.total > MAX_COP_AMOUNT
+    )
+      return;
     setBusy(true);
     setError("");
     try {
-      await onSave(goal, total, date);
+      await onSave(goal, draft.total, draft.date);
+      clearDraft();
     } catch (reason) {
       setError(
         reason instanceof Error
@@ -2521,7 +3336,12 @@ function SavingsAdjustModal({
   }
 
   return (
-    <div className="modal-backdrop">
+    <div
+      className="modal-backdrop"
+      onPointerDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
       <section
         className="modal goal-modal"
         role="dialog"
@@ -2556,8 +3376,8 @@ function SavingsAdjustModal({
             Total ahorrado correcto
             <MoneyInput
               min={0}
-              value={total}
-              onValueChange={setTotal}
+              value={draft.total}
+              onValueChange={(value) => patchDraft("total", value)}
               placeholder="$ 0"
               required
               autoFocus
@@ -2567,8 +3387,8 @@ function SavingsAdjustModal({
             Fecha del ajuste
             <input
               type="date"
-              value={date}
-              onChange={(event) => setDate(event.target.value)}
+              value={draft.date}
+              onChange={(event) => patchDraft("date", event.target.value)}
               required
             />
           </label>
@@ -2581,12 +3401,24 @@ function SavingsAdjustModal({
             El historial anterior se conserva; solo se añadirá la diferencia.
           </p>
           {error && <p className="form-error">{error}</p>}
-          <button
-            className="primary-button"
-            disabled={busy || total === null || total < 0}
-          >
-            {busy ? "Guardando…" : "Guardar ajuste"}
-          </button>
+          <div className="draft-form-actions">
+            <button
+              type="button"
+              className="draft-discard-button"
+              onClick={discardDraft}
+              disabled={busy}
+            >
+              Descartar
+            </button>
+            <button
+              className="primary-button"
+              disabled={
+                busy || draft.total === null || draft.total < 0
+              }
+            >
+              {busy ? "Guardando…" : "Guardar ajuste"}
+            </button>
+          </div>
         </form>
       </section>
     </div>
@@ -2594,44 +3426,70 @@ function SavingsAdjustModal({
 }
 
 function GoalEditModal({
+  userId,
   goal,
+  contacts,
   onClose,
   onSave,
 }: {
+  userId: string;
   goal: FinancialGoal;
+  contacts: FinancialContact[];
   onClose: () => void;
   onSave: (
     goal: FinancialGoal,
-    input: Pick<
-      FinancialGoal,
-      "name" | "target_amount" | "planned_amount" | "color"
-    >,
+    input: Partial<FinancialGoal>,
   ) => Promise<void>;
 }) {
-  const [name, setName] = useState(goal.name),
-    [target, setTarget] = useState<number | null>(goal.target_amount),
-    [planned, setPlanned] = useState<number | null>(goal.planned_amount),
-    [color, setColor] = useState(goal.color),
-    [busy, setBusy] = useState(false);
+  const { draft, patchDraft, clearDraft, discardDraft } = useFormDraft(
+    userId,
+    `goal-edit:${goal.id}`,
+    {
+      name: goal.name,
+      target: goal.target_amount as number | null,
+      planned: goal.planned_amount as number | null,
+      principal: (goal.principal_amount ?? null) as number | null,
+      dueDate: goal.due_date || "",
+      status: goal.status || ("active" as NonNullable<FinancialGoal["status"]>),
+      contactId: goal.counterparty_contact_id || "",
+      color: goal.color,
+    },
+  );
+  const [busy, setBusy] = useState(false);
   useModalBehavior(onClose);
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (target === null || target <= 0 || planned === null || planned < 0)
+    if (
+      draft.target === null ||
+      draft.target <= 0 ||
+      draft.planned === null ||
+      draft.planned < 0
+    )
       return;
     setBusy(true);
     try {
       await onSave(goal, {
-        name: name.trim(),
-        target_amount: target,
-        planned_amount: planned,
-        color,
+        name: draft.name.trim(),
+        target_amount: draft.target,
+        planned_amount: draft.planned,
+        principal_amount: draft.principal,
+        due_date: draft.dueDate || null,
+        status: draft.status,
+        counterparty_contact_id: draft.contactId || null,
+        color: draft.color,
       });
+      clearDraft();
     } finally {
       setBusy(false);
     }
   }
   return (
-    <div className="modal-backdrop">
+    <div
+      className="modal-backdrop"
+      onPointerDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
       <section
         className="modal goal-modal"
         role="dialog"
@@ -2642,9 +3500,7 @@ function GoalEditModal({
           <div>
             <p className="eyebrow">EDITAR OBJETIVO</p>
             <h3 id="goal-edit-modal-title">
-              {goal.kind === "installment"
-                ? "Plan de cuotas"
-                : "Plan de ahorro"}
+              {planKindLabel(goal.kind)}
             </h3>
           </div>
           <button
@@ -2661,8 +3517,8 @@ function GoalEditModal({
             Nombre
             <input
               maxLength={80}
-              value={name}
-              onChange={(event) => setName(event.target.value)}
+              value={draft.name}
+              onChange={(event) => patchDraft("name", event.target.value)}
               required
             />
           </label>
@@ -2670,8 +3526,8 @@ function GoalEditModal({
             Valor total de la meta
             <MoneyInput
               min={1}
-              value={target}
-              onValueChange={setTarget}
+              value={draft.target}
+              onValueChange={(value) => patchDraft("target", value)}
               required
             />
           </label>
@@ -2681,8 +3537,8 @@ function GoalEditModal({
               : "Ahorro sugerido por aporte"}
             <MoneyInput
               min={0}
-              value={planned}
-              onValueChange={setPlanned}
+              value={draft.planned}
+              onValueChange={(value) => patchDraft("planned", value)}
               required
             />
           </label>
@@ -2691,33 +3547,462 @@ function GoalEditModal({
             <input
               className="color-input"
               type="color"
-              value={color}
-              onChange={(event) => setColor(event.target.value)}
+              value={draft.color}
+              onChange={(event) => patchDraft("color", event.target.value)}
             />
           </label>
-          <button
-            className="primary-button"
-            disabled={
-              busy ||
-              target === null ||
-              target <= 0 ||
-              planned === null ||
-              planned < 0
-            }
-          >
-            {busy ? "Guardando…" : "Guardar objetivo"}
-          </button>
+          <div className="form-grid">
+            <label>
+              Contraparte
+              <span className="select-wrap">
+                <select value={draft.contactId} onChange={(event) => patchDraft("contactId", event.target.value)}>
+                  <option value="">Sin contraparte</option>
+                  {contacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.name}</option>)}
+                </select>
+                <ChevronDown />
+              </span>
+            </label>
+            <label>
+              Estado
+              <span className="select-wrap">
+                <select value={draft.status} onChange={(event) => patchDraft("status", event.target.value as NonNullable<FinancialGoal["status"]>)}>
+                  <option value="active">Activo</option>
+                  <option value="paused">Pausado</option>
+                  <option value="completed">Completado</option>
+                  <option value="cancelled">Cancelado</option>
+                </select>
+                <ChevronDown />
+              </span>
+            </label>
+          </div>
+          <div className="form-grid">
+            <label>
+              Principal opcional
+              <MoneyInput min={0} value={draft.principal} onValueChange={(value) => patchDraft("principal", value)} />
+            </label>
+            <label>
+              Fecha límite
+              <input type="date" value={draft.dueDate} onChange={(event) => patchDraft("dueDate", event.target.value)} />
+            </label>
+          </div>
+          <div className="draft-form-actions">
+            <button
+              type="button"
+              className="draft-discard-button"
+              onClick={discardDraft}
+              disabled={busy}
+            >
+              Descartar
+            </button>
+            <button
+              className="primary-button"
+              disabled={
+                busy ||
+                draft.target === null ||
+                draft.target <= 0 ||
+                draft.planned === null ||
+                draft.planned < 0
+              }
+            >
+              {busy ? "Guardando…" : "Guardar objetivo"}
+            </button>
+          </div>
         </form>
       </section>
     </div>
   );
 }
 
+function GoalCreateModal({
+  userId,
+  contacts,
+  onCreateContact,
+  onClose,
+  onSave,
+}: {
+  userId: string;
+  contacts: FinancialContact[];
+  onCreateContact: (input: { name: string; email?: string | null }) => Promise<FinancialContact>;
+  onClose: () => void;
+  onSave: (input: NewFinancialGoalInput) => Promise<void>;
+}) {
+  const { draft, patchDraft, clearDraft, discardDraft } = useFormDraft(
+    userId,
+    "goal-create",
+    {
+      name: "",
+      kind: "savings" as FinancialGoal["kind"],
+      target: null as number | null,
+      planned: null as number | null,
+      principal: null as number | null,
+      dueDate: "",
+      status: "active" as NonNullable<FinancialGoal["status"]>,
+      contactId: "",
+      newContactName: "",
+      newContactEmail: "",
+      color: "#3ce28b",
+    },
+  );
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  useModalBehavior(onClose);
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (
+      !draft.name.trim() ||
+      draft.target === null ||
+      draft.target <= 0 ||
+      draft.planned === null ||
+      draft.planned < 0
+    )
+      return;
+    setBusy(true);
+    setError("");
+    try {
+      let contactId = draft.contactId || null;
+      if (!contactId && draft.newContactName.trim()) {
+        contactId = (
+          await onCreateContact({
+            name: draft.newContactName,
+            email: draft.newContactEmail || null,
+          })
+        ).id;
+      }
+      await onSave({
+        name: draft.name.trim(),
+        kind: draft.kind,
+        target_amount: draft.target,
+        planned_amount: draft.planned,
+        principal_amount: draft.principal,
+        due_date: draft.dueDate || null,
+        status: draft.status,
+        counterparty_contact_id: contactId,
+        color: draft.color,
+      });
+      clearDraft();
+    } catch (reason) {
+      setError(
+        reason instanceof Error
+          ? reason.message
+          : "No pudimos crear la meta.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div
+      className="modal-backdrop"
+      onPointerDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <section
+        className="modal goal-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="goal-create-modal-title"
+      >
+        <div className="modal-header">
+          <div>
+            <p className="eyebrow">NUEVO PLAN</p>
+            <h3 id="goal-create-modal-title">Crear plan financiero</h3>
+          </div>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={onClose}
+            aria-label="Cerrar modal"
+          >
+            <X />
+          </button>
+        </div>
+        <form className="transaction-form account-form" onSubmit={submit}>
+          <label>
+            Nombre
+            <input
+              maxLength={80}
+              value={draft.name}
+              onChange={(event) => patchDraft("name", event.target.value)}
+              placeholder="Ej. Fondo de emergencia"
+              required
+            />
+          </label>
+          <label>
+            Tipo
+            <span className="select-wrap">
+              <select
+                value={draft.kind}
+                onChange={(event) =>
+                  patchDraft(
+                    "kind",
+                    event.target.value as FinancialGoal["kind"],
+                  )
+                }
+              >
+                <option value="savings">Plan de ahorro</option>
+                <option value="installment">Plan de cuotas</option>
+                <option value="purchase_installments">Compra a cuotas</option>
+                <option value="loan_receivable">Préstamo por cobrar</option>
+                <option value="debt_payable">Deuda por pagar</option>
+                <option value="custom">Personalizado</option>
+              </select>
+              <ChevronDown />
+            </span>
+          </label>
+          <div className="form-grid">
+            <label>
+              Contraparte registrada
+              <span className="select-wrap">
+                <select
+                  value={draft.contactId}
+                  onChange={(event) => patchDraft("contactId", event.target.value)}
+                >
+                  <option value="">Sin contraparte</option>
+                  {contacts.map((contact) => (
+                    <option key={contact.id} value={contact.id}>{contact.name}</option>
+                  ))}
+                </select>
+                <ChevronDown />
+              </span>
+            </label>
+            <label>
+              O invitar por nombre
+              <input
+                maxLength={100}
+                value={draft.newContactName}
+                onChange={(event) => patchDraft("newContactName", event.target.value)}
+                placeholder="Nombre de la persona"
+                disabled={Boolean(draft.contactId)}
+              />
+            </label>
+          </div>
+          {draft.newContactName && !draft.contactId && (
+            <label>
+              Correo opcional
+              <input
+                type="email"
+                value={draft.newContactEmail}
+                onChange={(event) => patchDraft("newContactEmail", event.target.value)}
+              />
+            </label>
+          )}
+          <label>
+            Valor total
+            <MoneyInput
+              min={1}
+              value={draft.target}
+              onValueChange={(value) => patchDraft("target", value)}
+              required
+            />
+          </label>
+          <div className="form-grid">
+            <label>
+              Principal opcional
+              <MoneyInput
+                min={0}
+                value={draft.principal}
+                onValueChange={(value) => patchDraft("principal", value)}
+              />
+            </label>
+            <label>
+              Fecha límite
+              <input
+                type="date"
+                value={draft.dueDate}
+                onChange={(event) => patchDraft("dueDate", event.target.value)}
+              />
+            </label>
+          </div>
+          <label>
+            Estado
+            <span className="select-wrap">
+              <select
+                value={draft.status}
+                onChange={(event) =>
+                  patchDraft("status", event.target.value as NonNullable<FinancialGoal["status"]>)
+                }
+              >
+                <option value="active">Activo</option>
+                <option value="paused">Pausado</option>
+                <option value="completed">Completado</option>
+                <option value="cancelled">Cancelado</option>
+              </select>
+              <ChevronDown />
+            </span>
+          </label>
+          <label>
+            {draft.kind === "installment"
+              ? "Valor normal de cada cuota"
+              : "Ahorro sugerido por aporte"}
+            <MoneyInput
+              min={0}
+              value={draft.planned}
+              onValueChange={(value) => patchDraft("planned", value)}
+              required
+            />
+          </label>
+          <label>
+            Color
+            <input
+              className="color-input"
+              type="color"
+              value={draft.color}
+              onChange={(event) => patchDraft("color", event.target.value)}
+            />
+          </label>
+          {error && <p className="form-error">{error}</p>}
+          <div className="draft-form-actions">
+            <button
+              type="button"
+              className="draft-discard-button"
+              onClick={discardDraft}
+              disabled={busy}
+            >
+              Descartar
+            </button>
+            <button
+              className="primary-button"
+              disabled={
+                busy ||
+                !draft.name.trim() ||
+                draft.target === null ||
+                draft.target <= 0 ||
+                draft.planned === null ||
+                draft.planned < 0
+              }
+            >
+              {busy ? "Creando…" : "Crear plan"}
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
+  );
+}
+
+function SharedGroupModal({ userId, contacts, onClose, onSave }: {
+  userId: string;
+  contacts: FinancialContact[];
+  onClose: () => void;
+  onSave: (input: { name: string; description: string | null; contactIds: string[]; guestNames: string[] }) => Promise<void>;
+}) {
+  const { draft, patchDraft, clearDraft, discardDraft } = useFormDraft(userId, "shared-group", { name: "", description: "", contactIds: [] as string[], guests: "" });
+  const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  useModalBehavior(onClose);
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!draft.name.trim()) return;
+    setBusy(true); setError("");
+    try {
+      await onSave({
+        name: draft.name.trim(),
+        description: draft.description.trim() || null,
+        contactIds: draft.contactIds,
+        guestNames: draft.guests.split(/[\n,]/).map((name) => name.trim()).filter(Boolean),
+      });
+      clearDraft();
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "No pudimos crear el grupo."); }
+    finally { setBusy(false); }
+  }
+  return <div className="modal-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <section className="modal shared-modal" role="dialog" aria-modal="true" aria-labelledby="shared-group-title">
+      <div className="modal-header"><div><p className="eyebrow">NUEVO GRUPO</p><h3 id="shared-group-title">Crear gasto compartido</h3></div><button type="button" className="icon-button" onClick={onClose}><X /></button></div>
+      <form className="transaction-form" onSubmit={submit}>
+        <label>Nombre<input maxLength={100} value={draft.name} onChange={(event) => patchDraft("name", event.target.value)} required /></label>
+        <label>Descripción<textarea value={draft.description} onChange={(event) => patchDraft("description", event.target.value)} /></label>
+        {contacts.length > 0 && <fieldset className="member-picker"><legend>Contactos registrados</legend>{contacts.map((contact) => <label key={contact.id}><input type="checkbox" checked={draft.contactIds.includes(contact.id)} onChange={(event) => patchDraft("contactIds", event.target.checked ? [...draft.contactIds, contact.id] : draft.contactIds.filter((id) => id !== contact.id))} /> {contact.name}</label>)}</fieldset>}
+        <label>Invitados por nombre<textarea value={draft.guests} onChange={(event) => patchDraft("guests", event.target.value)} placeholder="Un nombre por línea o separados por coma" /></label>
+        {error && <p className="form-error">{error}</p>}
+        <div className="draft-form-actions"><button type="button" className="draft-discard-button" onClick={discardDraft}>Descartar</button><button className="primary-button" disabled={busy || !draft.name.trim()}>{busy ? "Creando…" : "Crear grupo"}</button></div>
+      </form>
+    </section>
+  </div>;
+}
+
+function SharedExpenseModal({ userId, members, onClose, onSave }: {
+  userId: string;
+  members: SharedGroupMember[];
+  onClose: () => void;
+  onSave: (input: { expense: Pick<SharedExpense, "title" | "description" | "amount" | "occurred_on" | "split_method" | "metadata">; allocations: Array<{ member_id: string; allocation_value: number }> }) => Promise<void>;
+}) {
+  const { draft, patchDraft, clearDraft, discardDraft } = useFormDraft(userId, "shared-expense", { title: "", description: "", amount: null as number | null, date: todayIso, method: "equal" as SharedSplitMethod, values: {} as Record<string, number | null> });
+  const [receiptFile, setReceiptFile] = useState<File | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  useModalBehavior(onClose);
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!draft.title.trim() || !draft.amount || !members.length) return;
+    const allocations = members.map((member) => ({ member_id: member.id, allocation_value: draft.method === "equal" ? 1 : draft.values[member.id] || 0 }));
+    const allocationTotal = allocations.reduce((sum, item) => sum + item.allocation_value, 0);
+    if (draft.method !== "equal" && allocations.some((item) => item.allocation_value < 0)) return;
+    if (draft.method === "percentage" && Math.abs(allocationTotal - 100) > 0.001) {
+      setError("Los porcentajes deben sumar exactamente 100%.");
+      return;
+    }
+    if (draft.method === "fixed" && Math.abs(allocationTotal - draft.amount) > 0.001) {
+      setError("Los valores fijos deben sumar exactamente el total del gasto.");
+      return;
+    }
+    if (draft.method === "shares" && allocationTotal <= 0) {
+      setError("Añade al menos una participación mayor que cero.");
+      return;
+    }
+    setBusy(true); setError("");
+    try {
+      await onSave({ expense: { title: draft.title.trim(), description: draft.description.trim() || null, amount: draft.amount, occurred_on: draft.date, split_method: draft.method, metadata: receiptFile ? { receipt_name: receiptFile.name, receipt_pending: true } : {} }, allocations });
+      clearDraft();
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "No pudimos crear el gasto."); }
+    finally { setBusy(false); }
+  }
+  return <div className="modal-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="modal shared-modal" role="dialog" aria-modal="true" aria-labelledby="shared-expense-title">
+    <div className="modal-header"><div><p className="eyebrow">NUEVO GASTO</p><h3 id="shared-expense-title">Registrar gasto compartido</h3></div><button type="button" className="icon-button" onClick={onClose}><X /></button></div>
+    <form className="transaction-form" onSubmit={submit}>
+      <label>Concepto<input value={draft.title} onChange={(event) => patchDraft("title", event.target.value)} required /></label>
+      <div className="form-grid"><label>Total<MoneyInput min={1} value={draft.amount} onValueChange={(value) => patchDraft("amount", value)} required /></label><label>Fecha<input type="date" value={draft.date} onChange={(event) => patchDraft("date", event.target.value)} required /></label></div>
+      <label>Repartición<span className="select-wrap"><select value={draft.method} onChange={(event) => patchDraft("method", event.target.value as SharedSplitMethod)}><option value="equal">Partes iguales</option><option value="percentage">Porcentaje</option><option value="shares">Participaciones</option><option value="fixed">Valores fijos</option></select><ChevronDown /></span></label>
+      {draft.method !== "equal" && <div className="allocation-grid">{members.map((member) => <label key={member.id}>{member.display_name}{draft.method === "fixed" ? <MoneyInput min={0} value={draft.values[member.id] ?? null} onValueChange={(value) => patchDraft("values", { ...draft.values, [member.id]: value })} /> : <input type="number" min="0" step="0.01" value={draft.values[member.id] ?? ""} onChange={(event) => patchDraft("values", { ...draft.values, [member.id]: Number(event.target.value) })} />}</label>)}</div>}
+      <label>Descripción<textarea value={draft.description} onChange={(event) => patchDraft("description", event.target.value)} /></label>
+      <label className="shared-receipt">Comprobante opcional<input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setReceiptFile(event.target.files?.[0] || null)} /><small>{receiptFile ? receiptFile.name : "No se guarda en borradores."}</small></label>
+      {error && <p className="form-error">{error}</p>}
+      <div className="draft-form-actions"><button type="button" className="draft-discard-button" onClick={discardDraft}>Descartar</button><button className="primary-button" disabled={busy || !draft.title.trim() || !draft.amount}>{busy ? "Guardando…" : "Guardar gasto"}</button></div>
+    </form>
+  </section></div>;
+}
+
+function SharedPaymentModal({ userId, ledger, onClose, onSave }: { userId: string; ledger: SharedLedger; onClose: () => void; onSave: (input: Pick<SharedExpensePayment, "expense_id" | "member_id" | "amount" | "paid_on" | "note">) => Promise<void> }) {
+  const { draft, patchDraft, clearDraft, discardDraft } = useFormDraft(userId, "shared-payment", { expenseId: ledger.expenses[0]?.id || "", memberId: ledger.members[0]?.id || "", amount: null as number | null, date: todayIso, note: "" });
+  const [busy, setBusy] = useState(false);
+  useModalBehavior(onClose);
+  async function submit(event: React.FormEvent) { event.preventDefault(); if (!draft.expenseId || !draft.memberId || !draft.amount) return; setBusy(true); try { await onSave({ expense_id: draft.expenseId, member_id: draft.memberId, amount: draft.amount, paid_on: draft.date, note: draft.note.trim() || null }); clearDraft(); } finally { setBusy(false); } }
+  return <div className="modal-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="modal shared-modal"><div className="modal-header"><div><p className="eyebrow">APORTE REAL</p><h3>Registrar pago parcial</h3></div><button type="button" className="icon-button" onClick={onClose}><X /></button></div><form className="transaction-form" onSubmit={submit}>
+    <label>Gasto<span className="select-wrap"><select value={draft.expenseId} onChange={(event) => patchDraft("expenseId", event.target.value)}>{ledger.expenses.map((expense) => <option key={expense.id} value={expense.id}>{expense.title}</option>)}</select><ChevronDown /></span></label>
+    <label>Participante<span className="select-wrap"><select value={draft.memberId} onChange={(event) => patchDraft("memberId", event.target.value)}>{ledger.members.map((member) => <option key={member.id} value={member.id}>{member.display_name}</option>)}</select><ChevronDown /></span></label>
+    <div className="form-grid"><label>Monto<MoneyInput min={1} value={draft.amount} onValueChange={(value) => patchDraft("amount", value)} /></label><label>Fecha<input type="date" value={draft.date} onChange={(event) => patchDraft("date", event.target.value)} /></label></div><label>Nota<textarea value={draft.note} onChange={(event) => patchDraft("note", event.target.value)} /></label>
+    <div className="draft-form-actions"><button type="button" className="draft-discard-button" onClick={discardDraft}>Descartar</button><button className="primary-button" disabled={busy || !draft.amount || !draft.expenseId}>{busy ? "Guardando…" : "Guardar aporte"}</button></div>
+  </form></section></div>;
+}
+
+function SharedSettlementModal({ userId, members, onClose, onSave }: { userId: string; members: SharedGroupMember[]; onClose: () => void; onSave: (input: Pick<SharedSettlement, "expense_id" | "from_member_id" | "to_member_id" | "amount" | "settled_on" | "note">) => Promise<void> }) {
+  const { draft, patchDraft, clearDraft, discardDraft } = useFormDraft(userId, "shared-settlement", { from: members[1]?.id || members[0]?.id || "", to: members[0]?.id || "", amount: null as number | null, date: todayIso, note: "" });
+  const [busy, setBusy] = useState(false);
+  useModalBehavior(onClose);
+  async function submit(event: React.FormEvent) { event.preventDefault(); if (!draft.from || !draft.to || draft.from === draft.to || !draft.amount) return; setBusy(true); try { await onSave({ expense_id: null, from_member_id: draft.from, to_member_id: draft.to, amount: draft.amount, settled_on: draft.date, note: draft.note.trim() || null }); clearDraft(); } finally { setBusy(false); } }
+  return <div className="modal-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="modal shared-modal"><div className="modal-header"><div><p className="eyebrow">LIQUIDACIÓN</p><h3>Pago entre personas</h3></div><button type="button" className="icon-button" onClick={onClose}><X /></button></div><form className="transaction-form" onSubmit={submit}>
+    <div className="form-grid"><label>Quién paga<span className="select-wrap"><select value={draft.from} onChange={(event) => patchDraft("from", event.target.value)}>{members.map((member) => <option key={member.id} value={member.id}>{member.display_name}</option>)}</select><ChevronDown /></span></label><label>Quién recibe<span className="select-wrap"><select value={draft.to} onChange={(event) => patchDraft("to", event.target.value)}>{members.map((member) => <option key={member.id} value={member.id}>{member.display_name}</option>)}</select><ChevronDown /></span></label></div>
+    <div className="form-grid"><label>Monto<MoneyInput min={1} value={draft.amount} onValueChange={(value) => patchDraft("amount", value)} /></label><label>Fecha<input type="date" value={draft.date} onChange={(event) => patchDraft("date", event.target.value)} /></label></div><label>Nota<textarea value={draft.note} onChange={(event) => patchDraft("note", event.target.value)} /></label>
+    <div className="draft-form-actions"><button type="button" className="draft-discard-button" onClick={discardDraft}>Descartar</button><button className="primary-button" disabled={busy || !draft.amount || draft.from === draft.to}>{busy ? "Guardando…" : "Registrar pago"}</button></div>
+  </form></section></div>;
+}
+
 function AccountModal({
+  userId,
   account,
   onClose,
   onSave,
 }: {
+  userId: string;
   account?: Account;
   onClose: () => void;
   onSave: (
@@ -2725,29 +4010,44 @@ function AccountModal({
     existing?: Account,
   ) => Promise<void>;
 }) {
-  const [name, setName] = useState(account?.name || ""),
-    [kind, setKind] = useState<Account["kind"]>(account?.kind || "bank"),
-    [opening, setOpening] = useState<number | null>(
-      account?.opening_balance ?? 0,
-    ),
-    [color, setColor] = useState(account?.color || "#3ce28b"),
-    [busy, setBusy] = useState(false);
+  const { draft, patchDraft, clearDraft, discardDraft } = useFormDraft(
+    userId,
+    `account:${account?.id || "new"}`,
+    {
+      name: account?.name || "",
+      kind: account?.kind || ("bank" as Account["kind"]),
+      opening: (account?.opening_balance ?? 0) as number | null,
+      color: account?.color || "#3ce28b",
+    },
+  );
+  const [busy, setBusy] = useState(false);
   useModalBehavior(onClose);
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (opening === null) return;
+    if (draft.opening === null) return;
     setBusy(true);
     try {
       await onSave(
-        { name: name.trim(), kind, opening_balance: opening, color },
+        {
+          name: draft.name.trim(),
+          kind: draft.kind,
+          opening_balance: draft.opening,
+          color: draft.color,
+        },
         account,
       );
+      clearDraft();
     } finally {
       setBusy(false);
     }
   }
   return (
-    <div className="modal-backdrop">
+    <div
+      className="modal-backdrop"
+      onPointerDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
       <section
         className="modal account-modal"
         role="dialog"
@@ -2777,8 +4077,8 @@ function AccountModal({
             Nombre
             <input
               maxLength={50}
-              value={name}
-              onChange={(event) => setName(event.target.value)}
+              value={draft.name}
+              onChange={(event) => patchDraft("name", event.target.value)}
               placeholder="Ej. Ahorros"
               required
             />
@@ -2787,9 +4087,9 @@ function AccountModal({
             Tipo
             <span className="select-wrap">
               <select
-                value={kind}
+                value={draft.kind}
                 onChange={(event) =>
-                  setKind(event.target.value as Account["kind"])
+                  patchDraft("kind", event.target.value as Account["kind"])
                 }
               >
                 <option value="bank">Cuenta bancaria</option>
@@ -2804,8 +4104,8 @@ function AccountModal({
             <MoneyInput
               allowNegative
               min={-MAX_COP_AMOUNT}
-              value={opening}
-              onValueChange={setOpening}
+              value={draft.opening}
+              onValueChange={(value) => patchDraft("opening", value)}
               required
             />
           </label>
@@ -2814,16 +4114,30 @@ function AccountModal({
             <input
               className="color-input"
               type="color"
-              value={color}
-              onChange={(event) => setColor(event.target.value)}
+              value={draft.color}
+              onChange={(event) => patchDraft("color", event.target.value)}
             />
           </label>
-          <button
-            className="primary-button"
-            disabled={busy || opening === null}
-          >
-            {busy ? "Guardando…" : account ? "Guardar cambios" : "Crear cuenta"}
-          </button>
+          <div className="draft-form-actions">
+            <button
+              type="button"
+              className="draft-discard-button"
+              onClick={discardDraft}
+              disabled={busy}
+            >
+              Descartar
+            </button>
+            <button
+              className="primary-button"
+              disabled={busy || draft.opening === null}
+            >
+              {busy
+                ? "Guardando…"
+                : account
+                  ? "Guardar cambios"
+                  : "Crear cuenta"}
+            </button>
+          </div>
         </form>
       </section>
     </div>

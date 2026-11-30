@@ -1,0 +1,93 @@
+.pwa-update-prompt {
+  position: fixed;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  z-index: 1000;
+  width: min(430px, calc(100vw - 32px));
+  display: grid;
+  gap: 14px;
+  padding: 18px;
+  border: 1px solid #395246;
+  border-radius: 18px;
+  background: #111a20f5;
+  color: #edf5f1;
+  box-shadow: 0 22px 70px #0009;
+  font-family: inherit;
+  backdrop-filter: blur(18px);
+}
+
+.pwa-update-prompt > div:first-child {
+  display: grid;
+  gap: 5px;
+}
+
+.pwa-update-prompt strong {
+  font-size: 15px;
+}
+
+.pwa-update-prompt span,
+.pwa-update-prompt small {
+  color: #abbab3;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.pwa-update-prompt small {
+  color: #ffacb1;
+}
+
+.pwa-update-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 9px;
+}
+
+.pwa-update-actions button {
+  min-height: 40px;
+  padding: 9px 13px;
+  border: 1px solid #405047;
+  border-radius: 11px;
+  background: transparent;
+  color: #c7d3cd;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.pwa-update-actions button.primary {
+  border-color: #38d783;
+  background: #38d783;
+  color: #07110d;
+}
+
+.pwa-update-actions button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+@media (max-width: 520px) {
+  .pwa-update-prompt {
+    right: 12px;
+    bottom: calc(88px + env(safe-area-inset-bottom));
+    width: calc(100vw - 24px);
+  }
+
+  .pwa-update-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (prefers-color-scheme: light) {
+  .pwa-update-prompt {
+    border-color: #c9d9d0;
+    background: #fffffff7;
+    color: #1d2b25;
+    box-shadow: 0 22px 70px #17322533;
+  }
+
+  .pwa-update-prompt span {
+    color: #5d6d65;
+  }
+}

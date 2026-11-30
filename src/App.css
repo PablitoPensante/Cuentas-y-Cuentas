@@ -122,6 +122,51 @@ select {
   outline: none;
   transition: 0.2s;
 }
+select {
+  min-width: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 44px;
+}
+input[type="date"],
+input[type="time"] {
+  min-width: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 13px;
+}
+input[type="date"]::-webkit-inner-spin-button,
+input[type="time"]::-webkit-inner-spin-button {
+  display: none;
+}
+input[type="date"]::-webkit-calendar-picker-indicator,
+input[type="time"]::-webkit-calendar-picker-indicator {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  cursor: pointer;
+  opacity: 0.72;
+}
+.select-wrap {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+.select-wrap select {
+  display: block;
+  width: 100%;
+}
+.select-wrap > svg {
+  position: absolute;
+  top: 50%;
+  right: 14px;
+  width: 18px;
+  height: 18px;
+  color: #7f8b96;
+  pointer-events: none;
+  transform: translateY(-50%);
+}
 input:focus,
 select:focus {
   border-color: #3d9a79;
@@ -181,6 +226,36 @@ select:focus {
   color: #8b9693;
   font-size: 12px;
   margin-top: 22px;
+}
+
+.auth-mode-button {
+  width: 100%;
+  margin-top: 12px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.ocr-status,
+.ocr-proposal {
+  display: grid;
+  gap: 7px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-soft);
+}
+
+.ocr-status progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.ocr-proposal span,
+.ocr-proposal small {
+  color: var(--muted);
 }
 .demo-box {
   margin-top: 22px;
@@ -682,6 +757,48 @@ select:focus {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 14px;
+}
+.form-grid > label {
+  min-width: 0;
+}
+.draft-form-actions {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+}
+.draft-form-actions .primary-button {
+  min-width: 0;
+}
+.draft-discard-button {
+  min-height: 48px;
+  padding: 11px 15px;
+  border: 1px solid #3b4653;
+  border-radius: 14px;
+  background: transparent;
+  color: #aeb9b3;
+  font-weight: 800;
+}
+.receipt-reattach-note {
+  display: block;
+  margin-top: 9px;
+  color: #e5c56d;
+  font-size: 11px;
+  line-height: 1.4;
+}
+:root[data-theme="light"] .draft-discard-button {
+  color: #4e5d56;
+  border-color: #ccd7d1;
+}
+:root[data-theme="light"] .receipt-reattach-note {
+  color: #725912;
+}
+@media (max-width: 520px) {
+  .draft-form-actions {
+    grid-template-columns: 1fr;
+  }
+  .draft-discard-button {
+    order: 2;
+  }
 }
 .loading-screen {
   min-height: 100vh;
@@ -2133,6 +2250,81 @@ select {
 .goal-money span {
   color: #71808a;
   font-size: 13px;
+}
+.plan-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 12px;
+}
+.plan-meta-row > span {
+  padding: 5px 8px;
+  border: 1px solid #303c49;
+  border-radius: 999px;
+  color: #9aa6ad;
+  font-size: 11px;
+}
+.plan-status.active { color: #55e69b; }
+.plan-status.paused { color: #f2c768; }
+.plan-status.completed { color: #7fb5ff; }
+.plan-status.cancelled { color: #ff7a84; }
+.plans-empty,
+.shared-empty {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  padding: 22px;
+}
+
+/* Shared expenses */
+.shared-module { display: grid; gap: 18px; }
+.shared-hero { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+.shared-hero h3 { margin: 5px 0; font: 800 25px Manrope; }
+.shared-hero p { color: #7f8b85; }
+.shared-toolbar { display: flex; align-items: end; justify-content: space-between; gap: 18px; }
+.shared-toolbar label { min-width: min(320px, 100%); }
+.shared-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.shared-actions button,
+.shared-empty button { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 42px; padding: 9px 13px; border: 1px solid #334252; border-radius: 11px; background: #18212c; color: #c7d1cc; font-weight: 800; }
+.shared-layout { display: grid; grid-template-columns: minmax(280px, .8fr) minmax(0, 1.4fr); gap: 18px; }
+.shared-balance-list { display: grid; gap: 10px; }
+.shared-balance-list > div { display: flex; justify-content: space-between; gap: 14px; padding: 12px; border-radius: 12px; background: #0b121a; color: #aab5b9; }
+.shared-balance-list strong { color: #ffca70; white-space: nowrap; }
+.shared-expenses-list { min-width: 0; }
+.shared-expense-card { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px 14px; padding: 15px 0; border-bottom: 1px solid #283442; }
+.shared-expense-card > div:first-child { display: grid; gap: 4px; }
+.shared-expense-card span,
+.shared-expense-card small { color: #7d8991; font-size: 12px; }
+.shared-state { align-self: start; padding: 4px 7px; border-radius: 999px; background: #342c19; color: #f2c768 !important; font-weight: 800; }
+.shared-state.settled { background: #143426; color: #55e69b !important; }
+.shared-split-chips { grid-column: 1 / -1; display: flex !important; flex-wrap: wrap; gap: 6px; }
+.shared-split-chips span { padding: 4px 7px; border-radius: 999px; background: #17212c; }
+.shared-modal { width: min(680px, 94vw); }
+.member-picker { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 14px; border: 1px solid #2b3745; border-radius: 14px; }
+.member-picker legend { padding: 0 6px; }
+.member-picker label { display: flex; flex-direction: row; align-items: center; gap: 8px; }
+.member-picker input { width: auto; }
+.allocation-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.shared-receipt small { color: #7d8991; }
+
+:root[data-theme="light"] .shared-balance-list > div,
+:root[data-theme="light"] .shared-split-chips span,
+:root[data-theme="light"] .shared-actions button {
+  background: #f1f5f2;
+  border-color: #d6e0db;
+  color: #43534c;
+}
+:root[data-theme="light"] .plan-meta-row > span { border-color: #d6e0db; color: #5f6e67; }
+
+@media (max-width: 760px) {
+  .shared-hero,
+  .shared-toolbar { align-items: stretch; flex-direction: column; }
+  .shared-layout { grid-template-columns: 1fr; }
+  .shared-actions { display: grid; grid-template-columns: 1fr; }
+  .member-picker,
+  .allocation-grid { grid-template-columns: 1fr; }
+  .shared-expense-card { grid-template-columns: minmax(0, 1fr) auto; }
+  .shared-expense-card .shared-state { grid-column: 1 / -1; justify-self: start; }
 }
 .goal-progress {
   margin-top: 18px;

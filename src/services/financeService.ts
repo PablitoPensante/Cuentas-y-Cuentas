@@ -5,10 +5,17 @@ import type {
   Category,
   ExcelMapping,
   ExcelModel,
+  FinancialContact,
   FinancialGoal,
   GoalEntry,
   NewTransaction,
   SavingsAdjustment,
+  SharedExpense,
+  SharedExpenseGroup,
+  SharedExpensePayment,
+  SharedExpenseSplit,
+  SharedGroupMember,
+  SharedSettlement,
   Transaction,
   TransactionReceipt,
   UserProfile,
@@ -23,6 +30,22 @@ const RECEIPT_EXTENSIONS = {
 } as const;
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const FINANCIAL_PLAN_SELECT =
+  "id,name,kind,target_amount,planned_amount,counterparty_contact_id,principal_amount,due_date,status,metadata,color,is_active";
+
+function mapFinancialPlan(item: Record<string, unknown>): FinancialGoal {
+  return {
+    ...item,
+    target_amount: Number(item.target_amount),
+    planned_amount: Number(item.planned_amount),
+    principal_amount:
+      item.principal_amount == null ? null : Number(item.principal_amount),
+  } as FinancialGoal;
+}
+
+function mapSharedExpense(item: Record<string, unknown>): SharedExpense {
+  return { ...item, amount: Number(item.amount) } as SharedExpense;
+}
 
 const starterAccounts = [
   { name: "Nequi", kind: "bank", color: "#9b59d0", icon: "wallet" },
@@ -153,7 +176,7 @@ export async function loadFinanceData(): Promise<{
       .limit(500),
     api
       .from("financial_goals")
-      .select("id,name,kind,target_amount,planned_amount,color,is_active")
+      .select(FINANCIAL_PLAN_SELECT)
       .eq("is_active", true)
       .order("created_at"),
     api
@@ -179,11 +202,7 @@ export async function loadFinanceData(): Promise<{
       ...item,
       amount: Number(item.amount),
     })) as Transaction[],
-    goals: (goalResult.data || []).map((item) => ({
-      ...item,
-      target_amount: Number(item.target_amount),
-      planned_amount: Number(item.planned_amount),
-    })) as FinancialGoal[],
+    goals: (goalResult.data || []).map(mapFinancialPlan),
     goalEntries: (goalEntryResult.data || []).map((item) => ({
       ...item,
       amount: Number(item.amount),
@@ -202,14 +221,172 @@ export async function updateFinancialGoal(
     .from("financial_goals")
     .update(input)
     .eq("id", id)
-    .select("id,name,kind,target_amount,planned_amount,color,is_active")
+    .select(FINANCIAL_PLAN_SELECT)
     .single();
   if (error) throw error;
-  return {
-    ...data,
-    target_amount: Number(data.target_amount),
-    planned_amount: Number(data.planned_amount),
-  } as FinancialGoal;
+  return mapFinancialPlan(data);
+}
+
+export async function createFinancialGoal(
+  input: Pick<
+    FinancialGoal,
+    "name" | "kind" | "target_amount" | "planned_amount" | "color"
+  >,
+): Promise<FinancialGoal> {
+  const name = input.name.trim();
+  if (!name || name.length > 80)
+    throw new Error("El nombre del plan debe tener entre 1 y 80 caracteres");
+  if (
+    !Number.isSafeInteger(input.target_amount) ||
+    input.target_amount <= 0 ||
+    input.target_amount > MAX_COP_AMOUNT
+  )
+    throw new Error("El valor total del plan no es válido");
+  if (
+    !Number.isSafeInteger(input.planned_amount) ||
+    input.planned_amount < 0 ||
+    input.planned_amount > MAX_COP_AMOUNT
+  )
+    throw new Error("El valor planeado no es válido");
+
+  const { data, error } = await client()
+    .from("financial_goals")
+    .insert({ ...input, name, user_id: await currentUserId() })
+    .select(FINANCIAL_PLAN_SELECT)
+    .single();
+  if (error) throw error;
+  return mapFinancialPlan(data);
+}
+
+export async function listFinancialContacts(): Promise<FinancialContact[]> {
+  const { data, error } = await client()
+    .from("financial_contacts")
+    .select("id,linked_profile_id,name,email,created_at,updated_at")
+    .order("name");
+  if (error) throw error;
+  return (data || []) as FinancialContact[];
+}
+
+export async function createFinancialContact(input: {
+  name: string;
+  email?: string | null;
+  linked_profile_id?: string | null;
+}): Promise<FinancialContact> {
+  const name = input.name.trim();
+  if (!name || name.length > 100)
+    throw new Error("El nombre del contacto no es válido");
+  const email = input.email?.trim() || null;
+  if (email && (email.length < 3 || email.length > 320))
+    throw new Error("El correo del contacto no es válido");
+
+  const { data, error } = await client()
+    .from("financial_contacts")
+    .insert({
+      owner_user_id: await currentUserId(),
+      name,
+      email,
+      linked_profile_id: input.linked_profile_id || null,
+    })
+    .select("id,linked_profile_id,name,email,created_at,updated_at")
+    .single();
+  if (error) throw error;
+  return data as FinancialContact;
+}
+
+export async function updateFinancialContact(
+  id: string,
+  input: Pick<FinancialContact, "name" | "email" | "linked_profile_id">,
+): Promise<FinancialContact> {
+  const name = input.name.trim();
+  if (!name || name.length > 100)
+    throw new Error("El nombre del contacto no es válido");
+  const { data, error } = await client()
+    .from("financial_contacts")
+    .update({ ...input, name, email: input.email?.trim() || null })
+    .eq("id", id)
+    .select("id,linked_profile_id,name,email,created_at,updated_at")
+    .single();
+  if (error) throw error;
+  return data as FinancialContact;
+}
+
+export async function deleteFinancialContact(id: string): Promise<void> {
+  const { error } = await client().from("financial_contacts").delete().eq("id", id);
+  if (error) throw error;
+}
+
+export async function createFinancialPlan(
+  input: Pick<
+    FinancialGoal,
+    "name" | "kind" | "target_amount" | "planned_amount" | "color"
+  > &
+    Partial<
+      Pick<
+        FinancialGoal,
+        | "counterparty_contact_id"
+        | "principal_amount"
+        | "due_date"
+        | "status"
+        | "metadata"
+      >
+    >,
+): Promise<FinancialGoal> {
+  const name = input.name.trim();
+  if (!name || name.length > 80)
+    throw new Error("El nombre del plan no es válido");
+  if (
+    !Number.isSafeInteger(input.target_amount) ||
+    input.target_amount <= 0 ||
+    input.target_amount > MAX_COP_AMOUNT
+  )
+    throw new Error("El valor objetivo del plan no es válido");
+  if (
+    input.principal_amount != null &&
+    (!Number.isSafeInteger(input.principal_amount) ||
+      input.principal_amount < 0 ||
+      input.principal_amount > MAX_COP_AMOUNT)
+  )
+    throw new Error("El valor principal del plan no es válido");
+
+  const { data, error } = await client()
+    .from("financial_goals")
+    .insert({ ...input, name, user_id: await currentUserId() })
+    .select(FINANCIAL_PLAN_SELECT)
+    .single();
+  if (error) throw error;
+  return mapFinancialPlan(data);
+}
+
+export async function updateFinancialPlan(
+  id: string,
+  input: Partial<
+    Pick<
+      FinancialGoal,
+      | "name"
+      | "target_amount"
+      | "planned_amount"
+      | "counterparty_contact_id"
+      | "principal_amount"
+      | "due_date"
+      | "status"
+      | "metadata"
+      | "color"
+      | "is_active"
+    >
+  >,
+): Promise<FinancialGoal> {
+  const payload = {
+    ...input,
+    ...(input.name == null ? {} : { name: input.name.trim() }),
+  };
+  const { data, error } = await client()
+    .from("financial_goals")
+    .update(payload)
+    .eq("id", id)
+    .select(FINANCIAL_PLAN_SELECT)
+    .single();
+  if (error) throw error;
+  return mapFinancialPlan(data);
 }
 
 export async function addGoalEntry(
@@ -394,6 +571,263 @@ export async function listTransactionReceipts(
     ...item,
     size_bytes: Number(item.size_bytes),
   })) as TransactionReceipt[];
+}
+
+export async function createSharedExpenseGroup(input: {
+  name: string;
+  description?: string | null;
+  currency?: string;
+}): Promise<SharedExpenseGroup> {
+  const { data, error } = await client()
+    .rpc("create_shared_expense_group", {
+      p_name: input.name,
+      p_description: input.description || null,
+      p_currency: input.currency || "COP",
+    })
+    .single();
+  if (error) throw error;
+  return data as SharedExpenseGroup;
+}
+
+export async function listSharedExpenseGroups(): Promise<SharedExpenseGroup[]> {
+  const { data, error } = await client()
+    .from("shared_expense_groups")
+    .select("id,created_by,name,description,currency,created_at,updated_at")
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+  return (data || []) as SharedExpenseGroup[];
+}
+
+export async function listSharedGroupMembers(
+  groupId: string,
+): Promise<SharedGroupMember[]> {
+  const { data, error } = await client()
+    .from("shared_group_members")
+    .select(
+      "id,group_id,profile_id,contact_id,display_name,role,status,created_at",
+    )
+    .eq("group_id", groupId)
+    .order("created_at");
+  if (error) throw error;
+  return (data || []) as SharedGroupMember[];
+}
+
+export async function addSharedGroupMember(input: {
+  group_id: string;
+  display_name: string;
+  profile_id?: string | null;
+  contact_id?: string | null;
+  role?: SharedGroupMember["role"];
+  status?: SharedGroupMember["status"];
+}): Promise<SharedGroupMember> {
+  if (!input.profile_id && !input.contact_id)
+    throw new Error("El participante debe tener un perfil o contacto asociado");
+  const { data, error } = await client()
+    .from("shared_group_members")
+    .insert({
+      ...input,
+      display_name: input.display_name.trim(),
+      role: input.role || "member",
+      status: input.status || (input.profile_id ? "active" : "invited"),
+    })
+    .select(
+      "id,group_id,profile_id,contact_id,display_name,role,status,created_at",
+    )
+    .single();
+  if (error) throw error;
+  return data as SharedGroupMember;
+}
+
+export async function createSharedExpense(
+  input: Pick<
+    SharedExpense,
+    | "group_id"
+    | "title"
+    | "description"
+    | "amount"
+    | "occurred_on"
+    | "split_method"
+    | "metadata"
+  >,
+): Promise<SharedExpense> {
+  if (
+    !Number.isSafeInteger(input.amount) ||
+    input.amount <= 0 ||
+    input.amount > MAX_COP_AMOUNT
+  )
+    throw new Error("El total del gasto compartido no es válido");
+  const { data, error } = await client()
+    .from("shared_expenses")
+    .insert({ ...input, title: input.title.trim(), created_by: await currentUserId() })
+    .select(
+      "id,group_id,created_by,title,description,amount,occurred_on,split_method,status,metadata,created_at,updated_at",
+    )
+    .single();
+  if (error) throw error;
+  return mapSharedExpense(data);
+}
+
+export async function linkSharedExpenseReceipt(
+  expenseId: string,
+  receiptId: string,
+): Promise<void> {
+  const { error } = await client().from("shared_expense_receipts").insert({
+    expense_id: expenseId,
+    receipt_id: receiptId,
+    linked_by: await currentUserId(),
+  });
+  if (error) throw error;
+}
+
+export async function listSharedExpenses(
+  groupId: string,
+): Promise<SharedExpense[]> {
+  const { data, error } = await client()
+    .from("shared_expenses")
+    .select(
+      "id,group_id,created_by,title,description,amount,occurred_on,split_method,status,metadata,created_at,updated_at",
+    )
+    .eq("group_id", groupId)
+    .order("occurred_on", { ascending: false })
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+  return (data || []).map(mapSharedExpense);
+}
+
+export async function upsertSharedExpenseSplits(
+  expenseId: string,
+  splits: Array<Pick<SharedExpenseSplit, "member_id" | "allocation_value">>,
+): Promise<SharedExpenseSplit[]> {
+  if (splits.length === 0) throw new Error("El gasto debe tener participantes");
+  if (splits.some((split) => split.allocation_value < 0))
+    throw new Error("Los valores de reparto no pueden ser negativos");
+
+  const api = client();
+  const { error: upsertError } = await api.from("shared_expense_splits").upsert(
+    splits.map((split) => ({ ...split, expense_id: expenseId })),
+    { onConflict: "expense_id,member_id" },
+  );
+  if (upsertError) throw upsertError;
+
+  const { data, error } = await api.rpc("recalculate_shared_expense_splits", {
+    p_expense_id: expenseId,
+  });
+  if (error) throw error;
+  return (data || []).map((item: Record<string, unknown>) => ({
+    ...item,
+    allocation_value: Number(item.allocation_value),
+    amount_due: Number(item.amount_due),
+  })) as SharedExpenseSplit[];
+}
+
+export async function addSharedExpensePayment(
+  input: Pick<
+    SharedExpensePayment,
+    "expense_id" | "member_id" | "amount" | "paid_on" | "note"
+  >,
+): Promise<SharedExpensePayment> {
+  if (
+    !Number.isSafeInteger(input.amount) ||
+    input.amount <= 0 ||
+    input.amount > MAX_COP_AMOUNT
+  )
+    throw new Error("El pago real no es válido");
+  const { data, error } = await client()
+    .from("shared_expense_payments")
+    .insert({ ...input, created_by: await currentUserId() })
+    .select(
+      "id,expense_id,member_id,amount,paid_on,note,created_by,created_at",
+    )
+    .single();
+  if (error) throw error;
+  return { ...data, amount: Number(data.amount) } as SharedExpensePayment;
+}
+
+export async function addSharedSettlement(
+  input: Pick<
+    SharedSettlement,
+    | "group_id"
+    | "expense_id"
+    | "from_member_id"
+    | "to_member_id"
+    | "amount"
+    | "settled_on"
+    | "note"
+  >,
+): Promise<SharedSettlement> {
+  if (
+    !Number.isSafeInteger(input.amount) ||
+    input.amount <= 0 ||
+    input.amount > MAX_COP_AMOUNT
+  )
+    throw new Error("El valor de la liquidación no es válido");
+  if (input.from_member_id === input.to_member_id)
+    throw new Error("Una liquidación requiere dos participantes distintos");
+  const { data, error } = await client()
+    .from("shared_settlements")
+    .insert({ ...input, created_by: await currentUserId() })
+    .select(
+      "id,group_id,expense_id,from_member_id,to_member_id,amount,settled_on,note,created_by,created_at",
+    )
+    .single();
+  if (error) throw error;
+  return { ...data, amount: Number(data.amount) } as SharedSettlement;
+}
+
+export async function loadSharedExpenseLedger(groupId: string): Promise<{
+  members: SharedGroupMember[];
+  expenses: SharedExpense[];
+  splits: SharedExpenseSplit[];
+  payments: SharedExpensePayment[];
+  settlements: SharedSettlement[];
+}> {
+  const api = client();
+  const [members, expenses, splits, payments, settlements] = await Promise.all([
+    api
+      .from("shared_group_members")
+      .select("id,group_id,profile_id,contact_id,display_name,role,status,created_at")
+      .eq("group_id", groupId),
+    api
+      .from("shared_expenses")
+      .select(
+        "id,group_id,created_by,title,description,amount,occurred_on,split_method,status,metadata,created_at,updated_at",
+      )
+      .eq("group_id", groupId),
+    api
+      .from("shared_expense_splits")
+      .select("id,expense_id,member_id,allocation_value,amount_due,calculated_at,created_at"),
+    api
+      .from("shared_expense_payments")
+      .select("id,expense_id,member_id,amount,paid_on,note,created_by,created_at"),
+    api
+      .from("shared_settlements")
+      .select(
+        "id,group_id,expense_id,from_member_id,to_member_id,amount,settled_on,note,created_by,created_at",
+      )
+      .eq("group_id", groupId),
+  ]);
+  const error =
+    members.error || expenses.error || splits.error || payments.error || settlements.error;
+  if (error) throw error;
+  const expenseIds = new Set((expenses.data || []).map((item) => item.id));
+  return {
+    members: (members.data || []) as SharedGroupMember[],
+    expenses: (expenses.data || []).map(mapSharedExpense),
+    splits: (splits.data || [])
+      .filter((item) => expenseIds.has(item.expense_id))
+      .map((item) => ({
+        ...item,
+        allocation_value: Number(item.allocation_value),
+        amount_due: Number(item.amount_due),
+      })) as SharedExpenseSplit[],
+    payments: (payments.data || [])
+      .filter((item) => expenseIds.has(item.expense_id))
+      .map((item) => ({ ...item, amount: Number(item.amount) })) as SharedExpensePayment[],
+    settlements: (settlements.data || []).map((item) => ({
+      ...item,
+      amount: Number(item.amount),
+    })) as SharedSettlement[],
+  };
 }
 
 export async function addTransactions(

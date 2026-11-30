@@ -39,13 +39,37 @@ export type ExcelModel = {
   is_active: boolean;
   created_at?: string;
 };
-export type GoalKind = "installment" | "savings";
+export type GoalKind =
+  | "installment"
+  | "savings"
+  | "purchase_installments"
+  | "loan_receivable"
+  | "debt_payable"
+  | "custom";
+export type FinancialPlanStatus =
+  | "active"
+  | "paused"
+  | "completed"
+  | "cancelled";
+export type FinancialContact = {
+  id: string;
+  linked_profile_id: string | null;
+  name: string;
+  email: string | null;
+  created_at: string;
+  updated_at: string;
+};
 export type FinancialGoal = {
   id: string;
   name: string;
   kind: GoalKind;
   target_amount: number;
   planned_amount: number;
+  counterparty_contact_id?: string | null;
+  principal_amount?: number | null;
+  due_date?: string | null;
+  status?: FinancialPlanStatus;
+  metadata?: Record<string, unknown>;
   color: string;
   is_active: boolean;
 };
@@ -82,6 +106,71 @@ export type TransactionReceipt = {
   original_name: string;
   mime_type: "image/jpeg" | "image/png" | "image/webp";
   size_bytes: number;
+  created_at: string;
+};
+export type SharedSplitMethod = "equal" | "percentage" | "shares" | "fixed";
+export type SharedExpenseGroup = {
+  id: string;
+  created_by: string;
+  name: string;
+  description: string | null;
+  currency: string;
+  created_at: string;
+  updated_at: string;
+};
+export type SharedGroupMember = {
+  id: string;
+  group_id: string;
+  profile_id: string | null;
+  contact_id: string | null;
+  display_name: string;
+  role: "admin" | "member";
+  status: "invited" | "active" | "left";
+  created_at: string;
+};
+export type SharedExpense = {
+  id: string;
+  group_id: string;
+  created_by: string;
+  title: string;
+  description: string | null;
+  amount: number;
+  occurred_on: string;
+  split_method: SharedSplitMethod;
+  status: "open" | "settled" | "void";
+  metadata: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+};
+export type SharedExpenseSplit = {
+  id: string;
+  expense_id: string;
+  member_id: string;
+  allocation_value: number;
+  amount_due: number;
+  calculated_at: string | null;
+  created_at: string;
+};
+export type SharedExpensePayment = {
+  id: string;
+  expense_id: string;
+  member_id: string;
+  amount: number;
+  paid_on: string;
+  note: string | null;
+  created_by: string;
+  created_at: string;
+};
+export type SharedSettlement = {
+  id: string;
+  group_id: string;
+  expense_id: string | null;
+  from_member_id: string;
+  to_member_id: string;
+  amount: number;
+  settled_on: string;
+  note: string | null;
+  created_by: string;
   created_at: string;
 };
 export type NewTransaction = Omit<Transaction, "id" | "created_at">;

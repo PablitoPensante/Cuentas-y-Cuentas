@@ -157,7 +157,7 @@ export function useDailyReminder(
         try {
           const notification = new Notification("Mis cuentas", {
             body: REMINDER_TEXT,
-            icon: "/favicon.svg",
+            icon: `${import.meta.env.BASE_URL}pwa-192.png`,
             tag: `mis-cuentas-daily-${activeUserId}-${today}`,
           });
           notification.onclick = () => {

@@ -60,3 +60,16 @@ Nancy puede importar sus propios movimientos, pero no puede modificar la referen
 - `npm run build`: validación de TypeScript y compilación de producción.
 - `npm run lint`: revisión estática.
 - `npm audit --omit=dev`: revisión de dependencias de producción.
+
+## PWA y GitHub Pages
+
+La compilación de producción usa la base `/Cuentas-y-Cuentas/`, genera una PWA instalable y nunca activa una versión nueva sin que el usuario pulse **Actualizar ahora**. La aplicación puede registrar trabajo pendiente antes de la recarga mediante `registerBeforePwaUpdate` o escuchando el evento cancelable `cuentas:pwa-before-update`.
+
+Para desplegar:
+
+1. En GitHub, configura **Settings → Pages → Source: GitHub Actions**.
+2. Crea los secretos del repositorio `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY`. La clave `service_role` no debe configurarse en Actions ni en variables `VITE_*`.
+3. En Supabase Auth agrega `https://<usuario>.github.io/Cuentas-y-Cuentas/` a las URL permitidas de redirección.
+4. Publica en `main`; el workflow `.github/workflows/deploy-pages.yml` ejecutará instalación, lint, build y despliegue.
+
+El service worker precarga únicamente archivos estáticos de la aplicación. Las solicitudes a Supabase, comprobantes y URL firmadas permanecen en modo red y no se guardan en caché. Los permisos de notificaciones solo se solicitan desde la acción explícita del usuario disponible en Ajustes.
