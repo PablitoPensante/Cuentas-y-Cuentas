@@ -19,7 +19,7 @@ export default defineConfig(({ command }) => ({
         scope: './',
         display: 'standalone',
         background_color: '#080b12',
-        theme_color: '#0f6a52',
+        theme_color: '#080b12',
         categories: ['finance', 'productivity'],
         icons: [
           { src: 'pwa-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },

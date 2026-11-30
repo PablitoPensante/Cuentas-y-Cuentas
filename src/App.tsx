@@ -17,6 +17,7 @@ import {
   Landmark,
   LockKeyhole,
   LogOut,
+  Menu,
   PawPrint,
   Pencil,
   Plus,
@@ -402,7 +403,8 @@ function App() {
   const [loading, setLoading] = useState(Boolean(supabase)),
     [showBalance, setShowBalance] = useState(true),
     [query, setQuery] = useState(""),
-    [profileMenuOpen, setProfileMenuOpen] = useState(false);
+    [profileMenuOpen, setProfileMenuOpen] = useState(false),
+    [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [transactionModal, setTransactionModal] =
       useState<TransactionModalPreset | null>(null),
     [accountModal, setAccountModal] = useState<Account | "new" | null>(null);
@@ -427,7 +429,23 @@ function App() {
     document.documentElement.dataset.theme = theme;
     document.documentElement.style.colorScheme = theme;
     localStorage.setItem(THEME_STORAGE_KEY, theme);
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute("content", theme === "dark" ? "#080b12" : "#f4f7f5");
   }, [theme]);
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobileMenuOpen(false);
+    };
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [mobileMenuOpen]);
   useEffect(() => {
     const authClient = supabase;
     if (!authClient) return;
@@ -1359,12 +1377,61 @@ function App() {
           label="Cuentas"
         />
         <NavButton
-          active={screen === "compartidos"}
-          onClick={() => setScreen("compartidos")}
-          icon={<UsersRound />}
-          label="Grupos"
+          active={mobileMenuOpen || ["compartidos", "excel", "ajustes"].includes(screen)}
+          onClick={() => setMobileMenuOpen(true)}
+          icon={<Menu />}
+          label="Menú"
         />
       </nav>
+      {mobileMenuOpen && (
+        <div
+          className="mobile-menu-backdrop"
+          onPointerDown={(event) => {
+            if (event.target === event.currentTarget) setMobileMenuOpen(false);
+          }}
+        >
+          <aside className="mobile-module-menu" aria-label="Menú de módulos">
+            <div className="mobile-module-heading">
+              <div>
+                <p className="eyebrow">MÓDULOS</p>
+                <h3>¿Qué quieres gestionar?</h3>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label="Cerrar menú"
+              >
+                <X />
+              </button>
+            </div>
+            <div className="mobile-menu-profile">
+              <span>{profileInitials}</span>
+              <div>
+                <b>{activeProfileName}</b>
+                <small>{activeProfileEmail}</small>
+              </div>
+            </div>
+            <nav>
+              <button onClick={() => { setScreen("compartidos"); setMobileMenuOpen(false); }}>
+                <UsersRound />
+                <span><b>Gastos compartidos</b><small>Grupos, divisiones y pagos</small></span>
+              </button>
+              <button onClick={() => { setScreen("excel"); setMobileMenuOpen(false); }}>
+                <FileSpreadsheet />
+                <span><b>Excel</b><small>Importación y modelo de lectura</small></span>
+              </button>
+              <button onClick={() => { setScreen("ajustes"); setMobileMenuOpen(false); }}>
+                <Settings />
+                <span><b>Ajustes</b><small>Tema, notificaciones y estado</small></span>
+              </button>
+            </nav>
+            <button type="button" className="mobile-menu-signout" onClick={signOut}>
+              <LogOut size={18} /> Cerrar sesión
+            </button>
+          </aside>
+        </div>
+      )}
       {transactionModal && (
         <TransactionModal
           userId={profile?.id || "demo-owner"}
