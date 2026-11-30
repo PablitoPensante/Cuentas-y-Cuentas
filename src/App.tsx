@@ -27,7 +27,6 @@ import {
   Sparkles,
   Trash2,
   Upload,
-  UserRound,
   UsersRound,
   WalletCards,
   X,
@@ -383,6 +382,7 @@ function App() {
   const [theme, setTheme] = useState<Theme>(getInitialTheme);
   const [authenticated, setAuthenticated] = useState(false),
     [authUserId, setAuthUserId] = useState<string | null>(null),
+    [authEmail, setAuthEmail] = useState<string | null>(null),
     [demoMode, setDemoMode] = useState(false),
     [screen, setScreen] = useState<Screen>("inicio");
   const [accounts, setAccounts] = useState<Account[]>([]),
@@ -401,7 +401,8 @@ function App() {
     [sharedLoading, setSharedLoading] = useState(false);
   const [loading, setLoading] = useState(Boolean(supabase)),
     [showBalance, setShowBalance] = useState(true),
-    [query, setQuery] = useState("");
+    [query, setQuery] = useState(""),
+    [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [transactionModal, setTransactionModal] =
       useState<TransactionModalPreset | null>(null),
     [accountModal, setAccountModal] = useState<Account | "new" | null>(null);
@@ -421,6 +422,7 @@ function App() {
   const dailyReminder = useDailyReminder(profile?.id ?? null);
   const authUserIdRef = useRef<string | null>(null);
   const receiptLoadRequestRef = useRef(0);
+  const profileMenuRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.style.colorScheme = theme;
@@ -451,12 +453,13 @@ function App() {
       setExcelModel(null);
     }
 
-    function applySession(userId: string | null) {
+    function applySession(userId: string | null, email: string | null = null) {
       if (!active) return;
 
       const userChanged = authUserIdRef.current !== userId;
       authUserIdRef.current = userId;
       setAuthenticated(Boolean(userId));
+      setAuthEmail(email);
 
       if (!userId) {
         setAuthUserId(null);
@@ -475,7 +478,7 @@ function App() {
     const { data: listener } = authClient.auth.onAuthStateChange(
       (_event, session) => {
         receivedAuthEvent = true;
-        applySession(session?.user.id ?? null);
+        applySession(session?.user.id ?? null, session?.user.email ?? null);
       },
     );
 
@@ -487,7 +490,10 @@ function App() {
         .getSession()
         .then(({ data, error }) => {
           if (error) throw error;
-          applySession(data.session?.user.id ?? null);
+          applySession(
+            data.session?.user.id ?? null,
+            data.session?.user.email ?? null,
+          );
         })
         .catch((error: unknown) => {
           console.error("No se pudo restaurar la sesión de Supabase", error);
@@ -501,6 +507,16 @@ function App() {
       listener.subscription.unsubscribe();
     };
   }, []);
+  useEffect(() => {
+    if (!profileMenuOpen) return;
+    const closeProfileMenu = (event: PointerEvent) => {
+      if (!profileMenuRef.current?.contains(event.target as Node)) {
+        setProfileMenuOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", closeProfileMenu);
+    return () => document.removeEventListener("pointerdown", closeProfileMenu);
+  }, [profileMenuOpen]);
   useEffect(() => {
     if (!authUserId) return;
 
@@ -1031,6 +1047,7 @@ function App() {
     setSharedSettlementModalOpen(false);
   }
   async function signOut() {
+    setProfileMenuOpen(false);
     if (demoMode) {
       setDemoMode(false);
       setAccounts([]);
@@ -1078,8 +1095,17 @@ function App() {
     );
   const title =
     screen === "inicio"
-      ? `Hola, ${profile?.display_name || "bienvenido"}`
+      ? `Hola, ${profile?.display_name || authEmail?.split("@")[0] || "bienvenido"}`
       : screen[0].toUpperCase() + screen.slice(1);
+  const activeProfileName =
+    profile?.display_name || authEmail?.split("@")[0] || "Usuario";
+  const activeProfileEmail = demoMode ? "Modo local de prueba" : authEmail || "Correo no disponible";
+  const profileInitials = activeProfileName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase())
+    .join("") || "U";
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -1127,6 +1153,13 @@ function App() {
             label="Ajustes"
           />
         </nav>
+        <div className="sidebar-active-profile">
+          <span>{profileInitials}</span>
+          <div>
+            <b>{activeProfileName}</b>
+            <small>{activeProfileEmail}</small>
+          </div>
+        </div>
         <button className="signout-button" onClick={signOut}>
           <LogOut size={18} /> Salir
         </button>
@@ -1137,8 +1170,21 @@ function App() {
             <p className="eyebrow">{headerDate}</p>
             <h2>{title}</h2>
           </div>
-          <div className="profile-chip">
-            <span>{profile?.role === "owner" ? "Propietario" : "Usuario"}</span>
+          <div className="profile-chip" ref={profileMenuRef}>
+            <button
+              type="button"
+              className="profile-identity"
+              onClick={() => setProfileMenuOpen((current) => !current)}
+              aria-expanded={profileMenuOpen}
+              aria-haspopup="menu"
+            >
+              <span className="profile-initials">{profileInitials}</span>
+              <span className="profile-copy">
+                <b>{activeProfileName}</b>
+                <small>{activeProfileEmail}</small>
+              </span>
+              <ChevronDown size={16} />
+            </button>
             <ThemeButton
               theme={theme}
               onToggle={() =>
@@ -1147,9 +1193,30 @@ function App() {
                 )
               }
             />
-            <button className="avatar" aria-label="Perfil">
-              <UserRound size={20} />
-            </button>
+            {profileMenuOpen && (
+              <div className="profile-menu" role="menu">
+                <div className="profile-menu-heading">
+                  <span className="profile-initials large">{profileInitials}</span>
+                  <div>
+                    <b>{activeProfileName}</b>
+                    <small>{activeProfileEmail}</small>
+                  </div>
+                </div>
+                <div className="profile-menu-meta">
+                  <span>Tipo de perfil</span>
+                  <b>{profile?.role === "owner" ? "Propietario" : demoMode ? "Demostración" : "Usuario independiente"}</b>
+                </div>
+                {authUserId && (
+                  <div className="profile-menu-meta">
+                    <span>ID de sesión</span>
+                    <code>{authUserId.slice(0, 8)}…</code>
+                  </div>
+                )}
+                <button type="button" className="profile-menu-signout" onClick={signOut}>
+                  <LogOut size={17} /> Cerrar sesión de {activeProfileName}
+                </button>
+              </div>
+            )}
           </div>
         </header>
         {demoMode && (
