@@ -78,13 +78,14 @@ import {
   listFinancialContacts,
   listSharedExpenseGroups,
   listTransactionReceipts,
+  saveExcelModel,
   setSavingsGoalTotal,
   uploadTransactionReceipt,
   updateAccount,
   updateFinancialPlan,
   upsertSharedExpenseSplits,
 } from "./services/financeService";
-import { validateExcelWorkbook } from "./lib/excel";
+import { inspectExcelModel, validateExcelWorkbook } from "./lib/excel";
 import type { ExcelImportRow, ExcelValidationResult } from "./lib/excel";
 import { MoneyInput } from "./components/MoneyInput";
 import { MAX_COP_AMOUNT } from "./lib/money";
@@ -689,6 +690,24 @@ function App() {
     setGoalEntries(refreshed.goalEntries);
     return created.length;
   }
+  async function saveImportedExcelModel(input: {
+    name: string;
+    sheet_name: string;
+    header_row: number;
+    headers: string[];
+    mapping: ExcelModel["mapping"];
+  }) {
+    const saved = demoMode
+      ? {
+          ...input,
+          id: crypto.randomUUID(),
+          is_active: true,
+          created_at: new Date().toISOString(),
+        }
+      : await saveExcelModel(input);
+    setExcelModel(saved);
+    return saved;
+  }
   async function saveAccount(
     input: Pick<Account, "name" | "kind" | "opening_balance" | "color">,
     existing?: Account,
@@ -1231,6 +1250,9 @@ function App() {
           <ExcelModule
             accounts={accounts}
             categories={categories}
+            model={excelModel}
+            canManageModel={demoMode || profile?.role === "owner"}
+            onSaveModel={saveImportedExcelModel}
             onImport={importExcelRows}
           />
         )}
@@ -2269,19 +2291,62 @@ function SettingsScreen({
 function ExcelModule({
   accounts,
   categories,
+  model,
+  canManageModel,
+  onSaveModel,
   onImport,
 }: {
   accounts: Account[];
   categories: Category[];
+  model: ExcelModel | null;
+  canManageModel: boolean;
+  onSaveModel: (input: {
+    name: string;
+    sheet_name: string;
+    header_row: number;
+    headers: string[];
+    mapping: ExcelModel["mapping"];
+  }) => Promise<ExcelModel>;
   onImport: (rows: ExcelImportRow[]) => Promise<number>;
 }) {
   const importRef = useRef<HTMLInputElement>(null);
+  const modelRef = useRef<HTMLInputElement>(null);
   const [validation, setValidation] = useState<ExcelValidationResult | null>(
     null,
   );
   const [error, setError] = useState(""),
     [result, setResult] = useState(""),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    [modelBusy, setModelBusy] = useState(false),
+    [modelMessage, setModelMessage] = useState("");
+  async function chooseModel(file?: File) {
+    if (!file) return;
+    setModelBusy(true);
+    setError("");
+    setModelMessage("");
+    try {
+      const inspected = await inspectExcelModel(file);
+      await onSaveModel({
+        name: file.name.replace(/\.xlsx$/i, "").slice(0, 80),
+        sheet_name: inspected.sheetName,
+        header_row: inspected.headerRow,
+        headers: inspected.headers,
+        mapping: inspected.suggestedMapping,
+      });
+      setModelMessage(
+        `Modelo actualizado: ${inspected.sheetName}, encabezados en la fila ${inspected.headerRow}.`,
+      );
+    } catch (reason) {
+      setError(
+        reason instanceof Error
+          ? reason.message
+          : "No pudimos leer la estructura del modelo.",
+      );
+    } finally {
+      setModelBusy(false);
+      if (modelRef.current) modelRef.current.value = "";
+    }
+  }
   async function chooseImport(file?: File) {
     if (!file) return;
     setBusy(true);
@@ -2359,11 +2424,54 @@ function ExcelModule({
             onChange={(event) => void chooseImport(event.target.files?.[0])}
           />
           <button
-            disabled={busy || !accounts.length}
+            disabled={busy}
             onClick={() => importRef.current?.click()}
           >
             <Upload size={18} /> {busy ? "Revisando…" : "Importar Excel"}
           </button>
+          {!accounts.length && (
+            <p className="excel-account-warning">
+              Puedes seleccionar el archivo, pero para guardar movimientos primero
+              necesitas al menos una cuenta activa. Esto se habilitará al terminar
+              la configuración de Supabase.
+            </p>
+          )}
+      </section>
+      <section className="excel-action-card excel-model-card">
+        <span className="excel-card-icon">
+          <Settings />
+        </span>
+        <div>
+          <p className="eyebrow">MODELO DE LECTURA</p>
+          <h4>{model ? model.name : "Sin Excel modelo"}</h4>
+          <p>
+            {model
+              ? `Hoja principal: ${model.sheet_name} · encabezados en fila ${model.header_row} · ${model.headers.length} columnas.`
+              : "Sube un Excel de referencia y detectaremos su hoja, encabezados y columnas para usarlo como estructura base."}
+          </p>
+        </div>
+        {canManageModel ? (
+          <>
+            <input
+              ref={modelRef}
+              hidden
+              type="file"
+              accept=".xlsx"
+              onChange={(event) => void chooseModel(event.target.files?.[0])}
+            />
+            <button
+              type="button"
+              disabled={modelBusy}
+              onClick={() => modelRef.current?.click()}
+            >
+              <FileSpreadsheet size={18} />
+              {modelBusy ? "Leyendo estructura…" : model ? "Cambiar Excel modelo" : "Subir Excel modelo"}
+            </button>
+          </>
+        ) : (
+          <small>Solo el propietario puede cambiar el modelo de lectura.</small>
+        )}
+        {modelMessage && <p className="excel-model-success">{modelMessage}</p>}
       </section>
       {error && (
         <div className="excel-message error">

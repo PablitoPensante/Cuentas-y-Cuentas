@@ -1739,6 +1739,23 @@ select {
   max-width: 760px;
   width: 100%;
 }
+
+.excel-model-card {
+  margin-top: 18px;
+}
+
+.excel-account-warning {
+  margin: 0;
+  color: var(--warning, #f5c451);
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+
+.excel-model-success {
+  margin: 0;
+  color: var(--accent);
+  font-weight: 700;
+}
 .excel-message {
   display: flex;
   gap: 12px;
