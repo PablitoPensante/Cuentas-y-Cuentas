@@ -30,16 +30,49 @@ const RECEIPT_EXTENSIONS = {
 } as const;
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const FINANCIAL_PLAN_SELECT =
-  "id,name,kind,target_amount,planned_amount,counterparty_contact_id,principal_amount,due_date,status,metadata,color,is_active";
+// Selecting every available column keeps the client compatible while the
+// optional financial-plan migration is being rolled out in Supabase.
+const FINANCIAL_PLAN_SELECT = "*";
+
+function isLegacyFinancialPlanSchema(error: unknown) {
+  const value = error as { code?: string; message?: string } | null;
+  return (
+    value?.code === "42703" ||
+    value?.code === "PGRST204" ||
+    /counterparty_contact_id|principal_amount|due_date|metadata|financial_plan_status/i.test(
+      value?.message || "",
+    )
+  );
+}
+
+function legacyFinancialPlanPayload(
+  input: Partial<FinancialGoal>,
+): Partial<FinancialGoal> {
+  const payload: Partial<FinancialGoal> = {};
+  for (const key of [
+    "name",
+    "kind",
+    "target_amount",
+    "planned_amount",
+    "color",
+    "is_active",
+  ] as const) {
+    if (input[key] !== undefined) Object.assign(payload, { [key]: input[key] });
+  }
+  return payload;
+}
 
 function mapFinancialPlan(item: Record<string, unknown>): FinancialGoal {
   return {
     ...item,
     target_amount: Number(item.target_amount),
     planned_amount: Number(item.planned_amount),
+    counterparty_contact_id: item.counterparty_contact_id ?? null,
     principal_amount:
       item.principal_amount == null ? null : Number(item.principal_amount),
+    due_date: item.due_date ?? null,
+    status: item.status ?? "active",
+    metadata: item.metadata ?? {},
   } as FinancialGoal;
 }
 
@@ -355,11 +388,28 @@ export async function createFinancialPlan(
   )
     throw new Error("El valor principal del plan no es válido");
 
-  const { data, error } = await client()
+  const userId = await currentUserId();
+  let { data, error } = await client()
     .from("financial_goals")
-    .insert({ ...input, name, user_id: await currentUserId() })
+    .insert({ ...input, name, user_id: userId })
     .select(FINANCIAL_PLAN_SELECT)
     .single();
+  if (error && isLegacyFinancialPlanSchema(error)) {
+    if (input.kind !== "savings" && input.kind !== "installment")
+      throw new Error(
+        "Este tipo de plan requiere aplicar la actualización pendiente de Supabase.",
+      );
+    const retry = await client()
+      .from("financial_goals")
+      .insert({
+        ...legacyFinancialPlanPayload({ ...input, name }),
+        user_id: userId,
+      })
+      .select(FINANCIAL_PLAN_SELECT)
+      .single();
+    data = retry.data;
+    error = retry.error;
+  }
   if (error) throw error;
   return mapFinancialPlan(data);
 }
@@ -386,12 +436,22 @@ export async function updateFinancialPlan(
     ...input,
     ...(input.name == null ? {} : { name: input.name.trim() }),
   };
-  const { data, error } = await client()
+  let { data, error } = await client()
     .from("financial_goals")
     .update(payload)
     .eq("id", id)
     .select(FINANCIAL_PLAN_SELECT)
     .single();
+  if (error && isLegacyFinancialPlanSchema(error)) {
+    const retry = await client()
+      .from("financial_goals")
+      .update(legacyFinancialPlanPayload(payload))
+      .eq("id", id)
+      .select(FINANCIAL_PLAN_SELECT)
+      .single();
+    data = retry.data;
+    error = retry.error;
+  }
   if (error) throw error;
   return mapFinancialPlan(data);
 }
