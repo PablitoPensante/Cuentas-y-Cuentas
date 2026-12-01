@@ -148,8 +148,21 @@ const THEME_STORAGE_KEY = "mis-cuentas-theme";
 const MAX_RECEIPT_SIZE_BYTES = 5 * 1024 * 1024;
 const RECEIPT_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
+function isMissingAuthSession(reason: unknown) {
+  const value = reason as { name?: string; code?: string; message?: string } | null;
+  return (
+    value?.name === "AuthSessionMissingError" ||
+    value?.code === "session_not_found" ||
+    /auth session missing|session.*(?:missing|expired)|refresh token.*not found/i.test(
+      value?.message || "",
+    )
+  );
+}
+
 function readableAppError(reason: unknown, fallback: string) {
   const value = reason as { code?: string; message?: string } | null;
+  if (isMissingAuthSession(reason))
+    return "Tu sesión venció. Inicia sesión nuevamente para continuar.";
   if (value?.code === "PGRST205")
     return "La base de datos de Supabase todavía no tiene las tablas del sistema. Debemos aplicar el esquema antes de guardar información.";
   if (value?.code === "42501" || /row-level security|permission denied/i.test(value?.message || ""))
@@ -470,6 +483,7 @@ function App() {
 
       if (!userId) {
         setAuthUserId(null);
+        setGlobalNotice("");
         clearPrivateData();
         setLoading(false);
         return;
@@ -544,8 +558,13 @@ function App() {
         setProfile(userProfile);
         setExcelModel(model);
       })
-      .catch((error: unknown) => {
+      .catch(async (error: unknown) => {
         console.error("No se pudieron cargar las cuentas", error);
+        if (isMissingAuthSession(error)) {
+          setGlobalNotice("");
+          await supabase?.auth.signOut({ scope: "local" });
+          return;
+        }
         setGlobalNotice(
           readableAppError(
             error,
