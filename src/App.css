@@ -1877,6 +1877,21 @@ select {
   margin-top: 18px;
   max-width: 760px;
 }
+.excel-actions-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  align-items: stretch;
+}
+.excel-actions-pair > .excel-action-card {
+  max-width: none;
+  margin-top: 0;
+}
+@media (max-width: 900px) {
+  .excel-actions-pair {
+    grid-template-columns: 1fr;
+  }
+}
 .excel-export-card > button {
   background: #17263e;
   border-color: #294b78;
@@ -3009,6 +3024,54 @@ select {
   gap: 16px;
   padding: 11px 2px 0;
   font-size: 12px;
+}
+.profile-menu-edit {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  margin-top: 15px;
+  padding: 11px;
+  border: 1px solid #2f5b48;
+  border-radius: 13px;
+  color: #7ff0b8;
+  background: #12261e;
+  cursor: pointer;
+  font-weight: 800;
+}
+.profile-menu-edit + .profile-menu-signout {
+  margin-top: 8px;
+}
+:root[data-theme="light"] .profile-menu-edit {
+  color: #17694a;
+  border-color: #b9dccb;
+  background: #eaf7f0;
+}
+.profile-optional {
+  color: #7f8b96;
+  font-weight: 500;
+}
+.profile-field-hint {
+  display: block;
+  margin-top: 7px;
+  color: #e5c56d;
+  font-size: 12px;
+  line-height: 1.4;
+}
+:root[data-theme="light"] .profile-field-hint {
+  color: #725912;
+}
+.profile-password-form {
+  margin-top: 22px;
+  padding-top: 20px;
+  border-top: 1px solid #263140;
+}
+.profile-password-form h4 {
+  margin: 2px 0 0;
+}
+:root[data-theme="light"] .profile-password-form {
+  border-top-color: #dbe4df;
 }
 .profile-menu-signout {
   width: 100%;

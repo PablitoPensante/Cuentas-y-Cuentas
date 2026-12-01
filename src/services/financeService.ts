@@ -146,13 +146,50 @@ export async function ensureStarterData() {
 
 export async function loadProfile(): Promise<UserProfile> {
   const userId = await currentUserId();
+  const withPhone = await client()
+    .from("profiles")
+    .select("id,display_name,role,phone")
+    .eq("id", userId)
+    .single();
+  if (!withPhone.error) return withPhone.data as UserProfile;
+  // 42703: the phone column does not exist yet (migration pending).
+  if (withPhone.error.code !== "42703") throw withPhone.error;
   const { data, error } = await client()
     .from("profiles")
     .select("id,display_name,role")
     .eq("id", userId)
     .single();
   if (error) throw error;
+  return { ...(data as UserProfile), phone: null };
+}
+
+export async function updateOwnProfile(input: {
+  display_name: string;
+  phone: string | null;
+}): Promise<UserProfile> {
+  const userId = await currentUserId();
+  const { data, error } = await client()
+    .from("profiles")
+    .update({ display_name: input.display_name, phone: input.phone })
+    .eq("id", userId)
+    .select("id,display_name,role,phone")
+    .single();
+  if (error) throw error;
   return data as UserProfile;
+}
+
+/** Starts an email change; Supabase sends confirmation links before applying it. */
+export async function requestEmailChange(email: string): Promise<void> {
+  const { error } = await client().auth.updateUser(
+    { email },
+    { emailRedirectTo: window.location.origin },
+  );
+  if (error) throw error;
+}
+
+export async function changeOwnPassword(password: string): Promise<void> {
+  const { error } = await client().auth.updateUser({ password });
+  if (error) throw error;
 }
 
 export async function listManagedProfiles(): Promise<ManagedProfile[]> {

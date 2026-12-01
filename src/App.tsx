@@ -81,6 +81,9 @@ import {
   loadActiveExcelModel,
   loadFinanceData,
   loadProfile,
+  updateOwnProfile,
+  requestEmailChange,
+  changeOwnPassword,
   loadSharedExpenseLedger,
   listFinancialContacts,
   listManagedProfiles,
@@ -405,6 +408,7 @@ function App() {
     [showBalance, setShowBalance] = useState(true),
     [query, setQuery] = useState(""),
     [profileMenuOpen, setProfileMenuOpen] = useState(false),
+    [profileModalOpen, setProfileModalOpen] = useState(false),
     [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [transactionModal, setTransactionModal] =
       useState<TransactionModalPreset | null>(null),
@@ -1333,6 +1337,12 @@ function App() {
                     <small>{activeProfileEmail}</small>
                   </div>
                 </div>
+                {profile?.phone && (
+                  <div className="profile-menu-meta">
+                    <span>Teléfono</span>
+                    <b>{profile.phone}</b>
+                  </div>
+                )}
                 <div className="profile-menu-meta">
                   <span>Tipo de perfil</span>
                   <b>{profile?.role === "owner" ? "Propietario" : demoMode ? "Demostración" : "Usuario independiente"}</b>
@@ -1343,6 +1353,16 @@ function App() {
                     <code>{authUserId.slice(0, 8)}…</code>
                   </div>
                 )}
+                <button
+                  type="button"
+                  className="profile-menu-edit"
+                  onClick={() => {
+                    setProfileMenuOpen(false);
+                    setProfileModalOpen(true);
+                  }}
+                >
+                  <Pencil size={16} /> Editar información personal
+                </button>
                 <button type="button" className="profile-menu-signout" onClick={signOut}>
                   <LogOut size={17} /> Cerrar sesión de {activeProfileName}
                 </button>
@@ -1563,6 +1583,16 @@ function App() {
           action={transactionModal.action}
           onClose={() => setTransactionModal(null)}
           onSave={saveTransaction}
+        />
+      )}
+      {profileModalOpen && (
+        <ProfileModal
+          demoMode={demoMode}
+          email={demoMode ? "" : authEmail || ""}
+          profile={profile}
+          fallbackName={activeProfileName}
+          onClose={() => setProfileModalOpen(false)}
+          onProfileSaved={(next) => setProfile(next)}
         />
       )}
       {accountModal && (
@@ -3105,6 +3135,7 @@ function ExcelModule({
           <FileSpreadsheet />
         </div>
       </section>
+      <div className="excel-actions-pair">
       <section className="excel-action-card import-card excel-primary-action">
           <span className="excel-card-icon">
             <Upload />
@@ -3154,6 +3185,7 @@ function ExcelModule({
         </button>
         {!model && <small>Primero carga un Excel modelo.</small>}
       </section>
+      </div>
       <section className="excel-action-card excel-model-card">
         <span className="excel-card-icon">
           <Settings />
@@ -5067,6 +5099,264 @@ function AccountModal({
             </button>
           </div>
         </form>
+      </section>
+    </div>
+  );
+}
+
+function readableAuthError(reason: unknown, fallback: string) {
+  const message = (reason as { message?: string } | null)?.message || "";
+  if (/should be different/i.test(message))
+    return "La nueva contraseña debe ser diferente a la actual.";
+  if (/weak|at least|should contain/i.test(message))
+    return "La contraseña es muy débil: usa al menos 8 caracteres con letras y números.";
+  if (/already (been )?registered|already exists/i.test(message))
+    return "Ese correo ya está registrado en otra cuenta.";
+  if (/invalid.*email|email.*invalid/i.test(message))
+    return "El correo no es válido.";
+  if (/rate limit|too many|security purposes/i.test(message))
+    return "Demasiados intentos seguidos. Espera unos minutos e inténtalo de nuevo.";
+  if (/reauthentication|recent login/i.test(message))
+    return "Por seguridad, cierra sesión, vuelve a entrar e inténtalo de nuevo.";
+  return readableAppError(reason, fallback);
+}
+
+const PHONE_PATTERN = /^\+?[0-9 ()-]{7,20}$/;
+
+function ProfileModal({
+  demoMode,
+  email,
+  profile,
+  fallbackName,
+  onClose,
+  onProfileSaved,
+}: {
+  demoMode: boolean;
+  email: string;
+  profile: UserProfile | null;
+  fallbackName: string;
+  onClose: () => void;
+  onProfileSaved: (profile: UserProfile) => void;
+}) {
+  useModalBehavior(onClose);
+  const [name, setName] = useState(profile?.display_name || fallbackName),
+    [phone, setPhone] = useState(profile?.phone || ""),
+    [newEmail, setNewEmail] = useState(email),
+    [infoBusy, setInfoBusy] = useState(false),
+    [infoError, setInfoError] = useState(""),
+    [infoMessage, setInfoMessage] = useState("");
+  const [password, setPassword] = useState(""),
+    [confirmPassword, setConfirmPassword] = useState(""),
+    [showPassword, setShowPassword] = useState(false),
+    [passwordBusy, setPasswordBusy] = useState(false),
+    [passwordError, setPasswordError] = useState(""),
+    [passwordMessage, setPasswordMessage] = useState("");
+
+  const trimmedName = name.trim();
+  const trimmedPhone = phone.trim();
+  const trimmedEmail = newEmail.trim().toLowerCase();
+  const emailChanged = !demoMode && trimmedEmail !== email.trim().toLowerCase();
+  const infoChanged =
+    trimmedName !== (profile?.display_name || fallbackName) ||
+    trimmedPhone !== (profile?.phone || "") ||
+    emailChanged;
+
+  async function saveInfo(event: React.FormEvent) {
+    event.preventDefault();
+    setInfoError("");
+    setInfoMessage("");
+    if (!trimmedName) {
+      setInfoError("Escribe tu nombre.");
+      return;
+    }
+    if (trimmedPhone && !PHONE_PATTERN.test(trimmedPhone)) {
+      setInfoError("El teléfono solo puede tener números, espacios, guiones, paréntesis y un + inicial (7 a 20 caracteres).");
+      return;
+    }
+    setInfoBusy(true);
+    try {
+      const nextPhone = trimmedPhone || null;
+      if (demoMode || !profile) {
+        onProfileSaved({
+          id: profile?.id || "demo-owner",
+          role: profile?.role || "owner",
+          display_name: trimmedName,
+          phone: nextPhone,
+        });
+      } else if (
+        trimmedName !== profile.display_name ||
+        nextPhone !== (profile.phone || null)
+      ) {
+        onProfileSaved(
+          await updateOwnProfile({ display_name: trimmedName, phone: nextPhone }),
+        );
+      }
+      if (emailChanged) {
+        await requestEmailChange(trimmedEmail);
+        setInfoMessage(
+          `Te enviamos enlaces de confirmación a ${email} y a ${trimmedEmail}. El correo cambiará cuando confirmes en ambos.`,
+        );
+      } else {
+        setInfoMessage("Información personal actualizada.");
+      }
+    } catch (reason) {
+      console.error("No se pudo actualizar el perfil", reason);
+      const code = (reason as { code?: string } | null)?.code;
+      setInfoError(
+        code === "42703"
+          ? "Falta aplicar la migración de perfiles editables en Supabase (npm run db:migrate)."
+          : readableAuthError(reason, "No pudimos guardar tu información."),
+      );
+    } finally {
+      setInfoBusy(false);
+    }
+  }
+
+  async function savePassword(event: React.FormEvent) {
+    event.preventDefault();
+    setPasswordError("");
+    setPasswordMessage("");
+    if (password.length < 8 || !/[a-z]/i.test(password) || !/\d/.test(password)) {
+      setPasswordError("Usa al menos 8 caracteres, con letras y números.");
+      return;
+    }
+    if (password !== confirmPassword) {
+      setPasswordError("Las contraseñas no coinciden.");
+      return;
+    }
+    setPasswordBusy(true);
+    try {
+      await changeOwnPassword(password);
+      setPassword("");
+      setConfirmPassword("");
+      setPasswordMessage("Contraseña actualizada.");
+    } catch (reason) {
+      console.error("No se pudo cambiar la contraseña", reason);
+      setPasswordError(readableAuthError(reason, "No pudimos cambiar la contraseña."));
+    } finally {
+      setPasswordBusy(false);
+    }
+  }
+
+  return (
+    <div
+      className="modal-backdrop"
+      onPointerDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <section
+        className="modal profile-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="profile-modal-title"
+      >
+        <div className="modal-header">
+          <div>
+            <p className="eyebrow">MI PERFIL</p>
+            <h3 id="profile-modal-title">Información personal</h3>
+          </div>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={onClose}
+            aria-label="Cerrar modal"
+          >
+            <X />
+          </button>
+        </div>
+        <form className="transaction-form" onSubmit={saveInfo}>
+          <label>
+            Nombre
+            <input
+              maxLength={80}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              autoComplete="name"
+              required
+            />
+          </label>
+          <label>
+            Teléfono <small className="profile-optional">(opcional)</small>
+            <input
+              type="tel"
+              inputMode="tel"
+              maxLength={20}
+              value={phone}
+              onChange={(event) => setPhone(event.target.value)}
+              autoComplete="tel"
+              placeholder="+57 300 000 0000"
+            />
+          </label>
+          {!demoMode && (
+            <label>
+              Correo electrónico
+              <input
+                type="email"
+                value={newEmail}
+                onChange={(event) => setNewEmail(event.target.value)}
+                autoComplete="email"
+                required
+              />
+              {emailChanged && (
+                <small className="profile-field-hint">
+                  Para cambiar el correo tendrás que confirmarlo desde tu correo actual y desde el nuevo.
+                </small>
+              )}
+            </label>
+          )}
+          {infoError && <p className="form-error" role="alert">{infoError}</p>}
+          {infoMessage && <p className="security-inline-message" role="status">{infoMessage}</p>}
+          <button className="primary-button" disabled={infoBusy || !infoChanged}>
+            {infoBusy ? "Guardando…" : "Guardar cambios"}
+          </button>
+        </form>
+        {!demoMode && (
+          <form className="transaction-form profile-password-form" onSubmit={savePassword}>
+            <div>
+              <p className="eyebrow">SEGURIDAD</p>
+              <h4>Cambiar contraseña</h4>
+            </div>
+            <label>
+              Nueva contraseña
+              <span className="password-field">
+                <input
+                  type={showPassword ? "text" : "password"}
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  autoComplete="new-password"
+                  minLength={8}
+                  placeholder="Mínimo 8 caracteres"
+                  required
+                />
+                <button
+                  type="button"
+                  className="icon-button"
+                  onClick={() => setShowPassword((current) => !current)}
+                  aria-label={showPassword ? "Ocultar contraseña" : "Mostrar contraseña"}
+                >
+                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
+              </span>
+            </label>
+            <label>
+              Confirmar contraseña
+              <input
+                type={showPassword ? "text" : "password"}
+                value={confirmPassword}
+                onChange={(event) => setConfirmPassword(event.target.value)}
+                autoComplete="new-password"
+                minLength={8}
+                required
+              />
+            </label>
+            {passwordError && <p className="form-error" role="alert">{passwordError}</p>}
+            {passwordMessage && <p className="security-inline-message" role="status">{passwordMessage}</p>}
+            <button className="primary-button" disabled={passwordBusy || !password}>
+              {passwordBusy ? "Actualizando…" : "Cambiar contraseña"}
+            </button>
+          </form>
+        )}
       </section>
     </div>
   );

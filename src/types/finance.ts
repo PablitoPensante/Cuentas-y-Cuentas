@@ -19,6 +19,7 @@ export type UserProfile = {
   id: string;
   display_name: string;
   role: "owner" | "member";
+  phone?: string | null;
 };
 export type ManagedProfile = {
   id: string;
