@@ -68,6 +68,7 @@ function mapFinancialPlan(item: Record<string, unknown>): FinancialGoal {
     ...item,
     target_amount: Number(item.target_amount),
     planned_amount: Number(item.planned_amount),
+    linked_account_id: item.linked_account_id ?? null,
     counterparty_contact_id: item.counterparty_contact_id ?? null,
     principal_amount:
       item.principal_amount == null ? null : Number(item.principal_amount),
@@ -496,13 +497,27 @@ export async function createFinancialPlan(
     throw new Error("El valor principal del plan no es válido");
 
   const userId = await currentUserId();
+  if (input.kind === "savings") {
+    const { data, error } = await client().rpc("create_savings_plan_with_pocket", {
+      p_name: name,
+      p_target_amount: input.target_amount,
+      p_planned_amount: input.planned_amount,
+      p_color: input.color,
+      p_counterparty_contact_id: input.counterparty_contact_id ?? null,
+      p_principal_amount: input.principal_amount ?? null,
+      p_due_date: input.due_date ?? null,
+      p_status: input.status ?? "active",
+    });
+    if (error) throw error;
+    return mapFinancialPlan(data as Record<string, unknown>);
+  }
   let { data, error } = await client()
     .from("financial_goals")
     .insert({ ...input, name, user_id: userId })
     .select(FINANCIAL_PLAN_SELECT)
     .single();
   if (error && isLegacyFinancialPlanSchema(error)) {
-    if (input.kind !== "savings" && input.kind !== "installment")
+    if (input.kind !== "installment")
       throw new Error(
         "Este tipo de plan requiere aplicar la actualización pendiente de Supabase.",
       );
@@ -579,6 +594,30 @@ export async function addGoalEntry(
     .single();
   if (error) throw error;
   return { ...data, amount: Number(data.amount) } as GoalEntry;
+}
+
+export async function moveSavingsFunds(input: {
+  goal_id: string;
+  other_account_id: string;
+  amount: number;
+  direction: "deposit" | "withdraw";
+  occurred_on: string;
+  note: string | null;
+}): Promise<GoalEntry> {
+  if (!UUID_PATTERN.test(input.goal_id) || !UUID_PATTERN.test(input.other_account_id))
+    throw new Error("El ahorro o la cuenta seleccionada no son válidos");
+  if (!Number.isSafeInteger(input.amount) || input.amount <= 0 || input.amount > MAX_COP_AMOUNT)
+    throw new Error("El monto debe ser un valor entero mayor que cero");
+  const { data, error } = await client().rpc("move_savings_funds", {
+    p_goal_id: input.goal_id,
+    p_other_account_id: input.other_account_id,
+    p_amount: input.amount,
+    p_direction: input.direction,
+    p_occurred_on: input.occurred_on,
+    p_note: input.note,
+  });
+  if (error) throw error;
+  return { ...(data as GoalEntry), amount: Number((data as GoalEntry).amount) };
 }
 
 export async function setSavingsGoalTotal(

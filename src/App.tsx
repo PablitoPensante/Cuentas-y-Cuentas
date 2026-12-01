@@ -7,6 +7,7 @@ import {
   Bell,
   CarFront,
   CheckCircle2,
+  ChartPie,
   ChevronDown,
   Eye,
   EyeOff,
@@ -89,8 +90,8 @@ import {
   listManagedProfiles,
   listSharedExpenseGroups,
   listTransactionReceipts,
+  moveSavingsFunds,
   saveExcelModel,
-  setSavingsGoalTotal,
   uploadTransactionReceipt,
   updateAccount,
   updateFinancialPlan,
@@ -148,6 +149,7 @@ type SharedLedger = {
   settlements: SharedSettlement[];
 };
 const THEME_STORAGE_KEY = "mis-cuentas-theme";
+const EXPENSE_WIDGET_STORAGE_KEY = "mis-cuentas-expense-widget";
 const MAX_RECEIPT_SIZE_BYTES = 5 * 1024 * 1024;
 const RECEIPT_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
@@ -418,7 +420,7 @@ function App() {
       null,
     ),
     [goalEditModal, setGoalEditModal] = useState<FinancialGoal | null>(null),
-    [savingsAdjustModal, setSavingsAdjustModal] =
+    [savingsWithdrawModal, setSavingsWithdrawModal] =
       useState<FinancialGoal | null>(null),
     [goalHistoryModal, setGoalHistoryModal] =
       useState<FinancialGoal | null>(null),
@@ -853,7 +855,24 @@ function App() {
   }
   async function saveGoalEntry(
     input: Pick<GoalEntry, "goal_id" | "amount" | "occurred_on" | "note">,
+    accountId?: string,
   ) {
+    const goal = goals.find((item) => item.id === input.goal_id);
+    if (goal?.kind === "savings") {
+      if (!accountId) throw new Error("Selecciona la cuenta desde donde saldrá el dinero");
+      if (demoMode) throw new Error("Los traslados de ahorro requieren Supabase");
+      await moveSavingsFunds({
+        ...input,
+        other_account_id: accountId,
+        direction: "deposit",
+      });
+      const finance = await loadFinanceData();
+      setAccounts(finance.accounts);
+      setTransactions(finance.transactions);
+      setGoalEntries(finance.goalEntries);
+      setGoalEntryModal(null);
+      return;
+    }
     const created = demoMode
       ? {
           ...input,
@@ -864,42 +883,27 @@ function App() {
     setGoalEntries((current) => [created, ...current]);
     setGoalEntryModal(null);
   }
-  async function saveSavingsTotal(
-    goal: FinancialGoal,
-    totalAmount: number,
-    occurredOn: string,
-  ) {
-    if (goal.kind !== "savings")
-      throw new Error("Solo se puede ajustar una meta de ahorro");
-    if (
-      !Number.isSafeInteger(totalAmount) ||
-      totalAmount < 0 ||
-      totalAmount > MAX_COP_AMOUNT
-    )
-      throw new Error("El total ahorrado no es válido");
-
-    const currentTotal = goalEntries
-      .filter((entry) => entry.goal_id === goal.id)
-      .reduce((sum, entry) => sum + entry.amount, 0);
-    const difference = totalAmount - currentTotal;
-    const created = demoMode
-      ? difference === 0
-        ? null
-        : {
-            id: crypto.randomUUID(),
-            goal_id: goal.id,
-            amount: difference,
-            occurred_on: occurredOn,
-            note: `Ajuste automático de ahorro: total anterior ${currentTotal}, nuevo total ${totalAmount}`,
-            created_at: new Date().toISOString(),
-          }
-      : await setSavingsGoalTotal({
-          goal_id: goal.id,
-          total_amount: totalAmount,
-          occurred_on: occurredOn,
-        });
-    if (created) setGoalEntries((current) => [created, ...current]);
-    setSavingsAdjustModal(null);
+  async function withdrawSavings(input: {
+    goal_id: string;
+    account_id: string;
+    amount: number;
+    occurred_on: string;
+    note: string | null;
+  }) {
+    if (demoMode) throw new Error("Los traslados de ahorro requieren Supabase");
+    await moveSavingsFunds({
+      goal_id: input.goal_id,
+      other_account_id: input.account_id,
+      amount: input.amount,
+      direction: "withdraw",
+      occurred_on: input.occurred_on,
+      note: input.note,
+    });
+    const finance = await loadFinanceData();
+    setAccounts(finance.accounts);
+    setTransactions(finance.transactions);
+    setGoalEntries(finance.goalEntries);
+    setSavingsWithdrawModal(null);
   }
   async function saveGoalConfig(
     goal: FinancialGoal,
@@ -934,6 +938,13 @@ function App() {
         }
       : await createFinancialPlan(input);
     setGoals((current) => [...current, created]);
+    if (!demoMode && created.kind === "savings") {
+      const finance = await loadFinanceData();
+      setAccounts(finance.accounts);
+      setTransactions(finance.transactions);
+      setGoals(finance.goals);
+      setGoalEntries(finance.goalEntries);
+    }
     setGoalCreateModalOpen(false);
   }
   async function saveContact(input: { name: string; email?: string | null }) {
@@ -1419,7 +1430,7 @@ function App() {
             onAdd={() => setTransactionModal({})}
             onGoalEntry={setGoalEntryModal}
             onGoalEdit={setGoalEditModal}
-            onSavingsAdjust={setSavingsAdjustModal}
+            onSavingsWithdraw={setSavingsWithdrawModal}
             onGoalHistory={setGoalHistoryModal}
             onGoalCreate={() => setGoalCreateModalOpen(true)}
             onSeeAll={() => setScreen("movimientos")}
@@ -1428,8 +1439,10 @@ function App() {
         {screen === "movimientos" && (
           <Movements
             transactions={filteredTransactions}
+            allTransactions={transactions}
             receipts={receipts}
             categories={categories}
+            accounts={accounts}
             query={query}
             onQuery={setQuery}
             onAdd={() => setTransactionModal({})}
@@ -1439,6 +1452,7 @@ function App() {
           <Accounts
             accounts={accounts}
             transactions={transactions}
+            savingsAccountIds={new Set(goals.flatMap((goal) => goal.linked_account_id ? [goal.linked_account_id] : []))}
             onAdd={() => setAccountModal("new")}
             onEdit={setAccountModal}
             onRemove={removeAccount}
@@ -1578,6 +1592,7 @@ function App() {
           userId={profile?.id || "demo-owner"}
           accounts={accounts}
           categories={categories}
+          transactions={transactions}
           initialAccountId={transactionModal.accountId}
           initialKind={transactionModal.kind}
           action={transactionModal.action}
@@ -1617,6 +1632,9 @@ function App() {
         <GoalEntryModal
           userId={profile?.id || "demo-owner"}
           goal={goalEntryModal}
+          accounts={accounts}
+          transactions={transactions}
+          savingsAccountIds={new Set(goals.flatMap((goal) => goal.linked_account_id ? [goal.linked_account_id] : []))}
           onClose={() => setGoalEntryModal(null)}
           onSave={saveGoalEntry}
         />
@@ -1630,15 +1648,15 @@ function App() {
           onSave={saveGoalConfig}
         />
       )}
-      {savingsAdjustModal && (
-        <SavingsAdjustModal
+      {savingsWithdrawModal && (
+        <SavingsWithdrawModal
           userId={profile?.id || "demo-owner"}
-          goal={savingsAdjustModal}
-          currentTotal={goalEntries
-            .filter((entry) => entry.goal_id === savingsAdjustModal.id)
-            .reduce((sum, entry) => sum + entry.amount, 0)}
-          onClose={() => setSavingsAdjustModal(null)}
-          onSave={saveSavingsTotal}
+          goal={savingsWithdrawModal}
+          accounts={accounts}
+          transactions={transactions}
+          savingsAccountIds={new Set(goals.flatMap((goal) => goal.linked_account_id ? [goal.linked_account_id] : []))}
+          onClose={() => setSavingsWithdrawModal(null)}
+          onSave={withdrawSavings}
         />
       )}
       {goalHistoryModal && (
@@ -1780,7 +1798,7 @@ function Dashboard({
   onAdd,
   onGoalEntry,
   onGoalEdit,
-  onSavingsAdjust,
+  onSavingsWithdraw,
   onGoalHistory,
   onGoalCreate,
   onSeeAll,
@@ -1798,11 +1816,14 @@ function Dashboard({
   onAdd: () => void;
   onGoalEntry: (goal: FinancialGoal) => void;
   onGoalEdit: (goal: FinancialGoal) => void;
-  onSavingsAdjust: (goal: FinancialGoal) => void;
+  onSavingsWithdraw: (goal: FinancialGoal) => void;
   onGoalHistory: (goal: FinancialGoal) => void;
   onGoalCreate: () => void;
   onSeeAll: () => void;
 }) {
+  const [expenseWidget, setExpenseWidget] = useState<"bars" | "pie">(() =>
+    localStorage.getItem(EXPENSE_WIDGET_STORAGE_KEY) === "pie" ? "pie" : "bars",
+  );
   const recent = transactions.slice(0, 5);
   const realExpenses = transactions.filter(
     (item) => item.kind === "expense" && !item.is_transfer,
@@ -1821,15 +1842,36 @@ function Dashboard({
   const uncategorizedTotal = realExpenses
     .filter((item) => !item.category_id || !categories.some((category) => category.id === item.category_id))
     .reduce((sum, item) => sum + item.amount, 0);
-  const expenseByCategory = [
+  const allExpenseCategories = [
     ...categorizedExpenses,
     ...(uncategorizedTotal > 0
       ? [{ id: "uncategorized", name: "Sin categoría", color: "#87918d", icon: "expense", kind: "expense" as const, total: uncategorizedTotal }]
       : []),
-  ]
-    .sort((a, b) => b.total - a.total)
-    .slice(0, 4);
+  ].sort((a, b) => b.total - a.total);
+  const expenseByCategory = allExpenseCategories.slice(0, 4);
   const totalExpense = realExpenses.reduce((sum, item) => sum + item.amount, 0);
+  const pieCategories = (() => {
+    const visible = allExpenseCategories.slice(0, 5);
+    const otherTotal = allExpenseCategories
+      .slice(5)
+      .reduce((sum, item) => sum + item.total, 0);
+    return otherTotal > 0
+      ? [...visible, { id: "other-categories", name: "Otros", color: "#65748a", icon: "expense", kind: "expense" as const, total: otherTotal }]
+      : visible;
+  })();
+  const pieSegments = pieCategories.reduce(
+    (result, category) => {
+      const end = result.cursor + (category.total / totalExpense) * 100;
+      return {
+        cursor: end,
+        segments: [...result.segments, `${category.color} ${result.cursor}% ${end}%`],
+      };
+    },
+    { cursor: 0, segments: [] as string[] },
+  );
+  const pieGradient = pieCategories.length && totalExpense > 0
+    ? `conic-gradient(${pieSegments.segments.join(", ")})`
+    : "#27313e";
   const maxExpense = Math.max(
     ...expenseByCategory.map((item) => item.total),
     1,
@@ -1906,13 +1948,39 @@ function Dashboard({
             <p className="eyebrow">RESUMEN</p>
             <h3>¿En qué se fue?</h3>
           </div>
+          <div className="expense-widget-switch" aria-label="Vista del resumen de gastos">
+            <button
+              type="button"
+              className={expenseWidget === "bars" ? "active" : ""}
+              onClick={() => {
+                setExpenseWidget("bars");
+                localStorage.setItem(EXPENSE_WIDGET_STORAGE_KEY, "bars");
+              }}
+              aria-label="Ver gastos como barras"
+              title="Barras"
+            >
+              <BarChart3 size={16} />
+            </button>
+            <button
+              type="button"
+              className={expenseWidget === "pie" ? "active" : ""}
+              onClick={() => {
+                setExpenseWidget("pie");
+                localStorage.setItem(EXPENSE_WIDGET_STORAGE_KEY, "pie");
+              }}
+              aria-label="Ver gastos como torta"
+              title="Torta"
+            >
+              <ChartPie size={16} />
+            </button>
+          </div>
         </div>
         <div className="expense-summary-total">
           <span>Gastos registrados</span>
           <b>{money.format(totalExpense)}</b>
           <small>{realExpenses.length} movimiento{realExpenses.length === 1 ? "" : "s"}</small>
         </div>
-        {expenseByCategory.length ? (
+        {expenseByCategory.length ? expenseWidget === "bars" ? (
           expenseByCategory.map((category) => (
             <div className="category-bar" key={category.id}>
               <div>
@@ -1930,6 +1998,25 @@ function Dashboard({
             </div>
           ))
         ) : (
+          <div className="expense-pie-layout">
+            <div className="expense-pie" style={{ background: pieGradient }}>
+              <div>
+                <small>Total</small>
+                <b>{money.format(totalExpense)}</b>
+              </div>
+            </div>
+            <div className="expense-pie-legend">
+              {pieCategories.map((category) => (
+                <div key={category.id}>
+                  <i style={{ background: category.color }} />
+                  <span>{category.name}</span>
+                  <b>{((category.total / totalExpense) * 100).toFixed(1)}%</b>
+                  <small>{money.format(category.total)}</small>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
           <EmptyState text="Todavía no hay gastos para mostrar." />
         )}
       </section>
@@ -1939,7 +2026,7 @@ function Dashboard({
         contacts={contacts}
         onEntry={onGoalEntry}
         onEdit={onGoalEdit}
-        onSavingsAdjust={onSavingsAdjust}
+        onSavingsWithdraw={onSavingsWithdraw}
         onHistory={onGoalHistory}
         onCreate={onGoalCreate}
       />
@@ -1953,8 +2040,10 @@ function Dashboard({
         </div>
         <TransactionList
           transactions={recent}
+          allTransactions={transactions}
           categories={categories}
           receipts={receipts}
+          accounts={accounts}
         />
       </section>
     </div>
@@ -1988,7 +2077,7 @@ function GoalsPanel({
   contacts,
   onEntry,
   onEdit,
-  onSavingsAdjust,
+  onSavingsWithdraw,
   onHistory,
   onCreate,
 }: {
@@ -1997,7 +2086,7 @@ function GoalsPanel({
   contacts: FinancialContact[];
   onEntry: (goal: FinancialGoal) => void;
   onEdit: (goal: FinancialGoal) => void;
-  onSavingsAdjust: (goal: FinancialGoal) => void;
+  onSavingsWithdraw: (goal: FinancialGoal) => void;
   onHistory: (goal: FinancialGoal) => void;
   onCreate: () => void;
 }) {
@@ -2090,9 +2179,9 @@ function GoalsPanel({
                 {goal.kind === "savings" && (
                   <button
                     className="goal-register goal-adjust"
-                    onClick={() => onSavingsAdjust(goal)}
+                    onClick={() => onSavingsWithdraw(goal)}
                   >
-                    <Pencil size={16} /> Editar ahorro
+                    <ArrowDownLeft size={16} /> Retirar dinero
                   </button>
                 )}
                 <button
@@ -2407,15 +2496,19 @@ function splitMethodLabel(method: SharedSplitMethod) {
 
 function Movements({
   transactions,
+  allTransactions,
   receipts,
   categories,
+  accounts,
   query,
   onQuery,
   onAdd,
 }: {
   transactions: Transaction[];
+  allTransactions: Transaction[];
   receipts: TransactionReceipt[];
   categories: Category[];
+  accounts: Account[];
   query: string;
   onQuery: (value: string) => void;
   onAdd: () => void;
@@ -2441,8 +2534,10 @@ function Movements({
       </label>
       <TransactionList
         transactions={transactions}
+        allTransactions={allTransactions}
         categories={categories}
         receipts={receipts}
+        accounts={accounts}
       />
     </section>
   );
@@ -2451,6 +2546,7 @@ function Movements({
 function Accounts({
   accounts,
   transactions,
+  savingsAccountIds,
   onAdd,
   onEdit,
   onRemove,
@@ -2459,6 +2555,7 @@ function Accounts({
 }: {
   accounts: Account[];
   transactions: Transaction[];
+  savingsAccountIds: Set<string>;
   onAdd: () => void;
   onEdit: (account: Account) => void;
   onRemove: (account: Account) => Promise<void>;
@@ -2484,6 +2581,7 @@ function Accounts({
       <div className="accounts-detail-grid">
         {accounts.map((account) => {
           const isCapital = account.name.trim().toLocaleLowerCase("es") === "capital";
+          const isSavingsPocket = savingsAccountIds.has(account.id);
           const related = transactions.filter(
             (item) => item.account_id === account.id,
           );
@@ -2516,21 +2614,25 @@ function Accounts({
                   </small>
                 </div>
                 <div className="account-actions">
-                  <button
-                    aria-label={`Editar ${account.name}`}
-                    onClick={() => onEdit(account)}
-                  >
-                    <Pencil size={16} />
-                  </button>
-                  <button
-                    className="danger"
-                    aria-label={`Quitar ${account.name}`}
-                    onClick={() => setConfirming(account.id)}
-                    disabled={isCapital}
-                    title={isCapital ? "Capital es la cuenta automática del sistema" : undefined}
-                  >
-                    <Trash2 size={16} />
-                  </button>
+                  {!isSavingsPocket && (
+                    <>
+                      <button
+                        aria-label={`Editar ${account.name}`}
+                        onClick={() => onEdit(account)}
+                      >
+                        <Pencil size={16} />
+                      </button>
+                      <button
+                        className="danger"
+                        aria-label={`Quitar ${account.name}`}
+                        onClick={() => setConfirming(account.id)}
+                        disabled={isCapital}
+                        title={isCapital ? "Capital es la cuenta automática del sistema" : undefined}
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
               <strong className="account-current">
@@ -2556,7 +2658,11 @@ function Accounts({
                 </div>
               </div>
               <div className="account-money-actions">
-                {isCapital ? (
+                {isSavingsPocket ? (
+                  <div className="savings-pocket-managed">
+                    Gestiona los aportes y retiros desde su tarjeta en Inicio.
+                  </div>
+                ) : isCapital ? (
                   <button
                     className="account-money-button capital-transfer-button"
                     onClick={() => onTransfer(account)}
@@ -3381,13 +3487,18 @@ function AccountRow({
 }
 function TransactionList({
   transactions,
+  allTransactions = transactions,
   categories,
   receipts,
+  accounts,
 }: {
   transactions: Transaction[];
+  allTransactions?: Transaction[];
   categories: Category[];
   receipts: TransactionReceipt[];
+  accounts: Account[];
 }) {
+  const [selected, setSelected] = useState<Transaction | null>(null);
   if (!transactions.length)
     return (
       <EmptyState text="Aún no hay movimientos. Registra el primero cuando quieras." />
@@ -3402,7 +3513,20 @@ function TransactionList({
           (value) => value.transaction_id === item.id,
         );
         return (
-          <div className="transaction-row" key={item.id}>
+          <div
+            className="transaction-row transaction-row-interactive"
+            key={item.id}
+            role="button"
+            tabIndex={0}
+            aria-label={`Ver detalle de ${item.description}`}
+            onClick={() => setSelected(item)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                setSelected(item);
+              }
+            }}
+          >
             <span className={`transaction-icon ${item.kind}`}>
               {category?.icon === "paw" ? (
                 <PawPrint />
@@ -3429,6 +3553,86 @@ function TransactionList({
           </div>
         );
       })}
+      {selected && (
+        <TransactionDetailModal
+          transaction={selected}
+          transactions={allTransactions}
+          account={accounts.find((account) => account.id === selected.account_id)}
+          category={categories.find((category) => category.id === selected.category_id)}
+          receipt={receipts.find((receipt) => receipt.transaction_id === selected.id)}
+          accounts={accounts}
+          onClose={() => setSelected(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+function TransactionDetailModal({
+  transaction,
+  transactions,
+  account,
+  category,
+  receipt,
+  accounts,
+  onClose,
+}: {
+  transaction: Transaction;
+  transactions: Transaction[];
+  account?: Account;
+  category?: Category;
+  receipt?: TransactionReceipt;
+  accounts: Account[];
+  onClose: () => void;
+}) {
+  useModalBehavior(onClose);
+  const pairedTransfer = transaction.transfer_group_id
+    ? transactions.find(
+        (item) =>
+          item.id !== transaction.id &&
+          item.transfer_group_id === transaction.transfer_group_id,
+      )
+    : undefined;
+  const pairedAccount = pairedTransfer
+    ? accounts.find((item) => item.id === pairedTransfer.account_id)
+    : undefined;
+  return (
+    <div className="modal-backdrop" onPointerDown={(event) => {
+      if (event.target === event.currentTarget) onClose();
+    }}>
+      <section className="modal transaction-detail-modal" role="dialog" aria-modal="true" aria-labelledby="transaction-detail-title">
+        <div className="modal-header">
+          <div>
+            <p className="eyebrow">DETALLE DEL MOVIMIENTO</p>
+            <h3 id="transaction-detail-title">{transaction.description}</h3>
+          </div>
+          <button type="button" className="icon-button" onClick={onClose} aria-label="Cerrar detalle"><X /></button>
+        </div>
+        <div className={`transaction-detail-amount ${transaction.kind}`}>
+          <span>{transaction.kind === "income" ? <ArrowUpRight /> : <ArrowDownLeft />}</span>
+          <div>
+            <small>{transaction.kind === "income" ? "Ingreso" : "Gasto"}</small>
+            <strong>{transaction.kind === "income" ? "+" : "−"}{money.format(transaction.amount)}</strong>
+          </div>
+        </div>
+        <dl className="transaction-detail-grid">
+          <div><dt>Cuenta</dt><dd>{account?.name || "Cuenta no disponible"}</dd></div>
+          <div><dt>Categoría</dt><dd>{transaction.is_transfer ? "Traslado interno" : category?.name || "Sin categoría"}</dd></div>
+          <div><dt>Fecha</dt><dd>{goalEntryDate.format(toDate(transaction.occurred_on))}</dd></div>
+          <div><dt>Registrado</dt><dd>{new Intl.DateTimeFormat("es-CO", { dateStyle: "medium", timeStyle: "short" }).format(new Date(transaction.created_at))}</dd></div>
+          {pairedAccount && (
+            <div className="wide"><dt>{transaction.kind === "expense" ? "Destino" : "Origen"}</dt><dd>{pairedAccount.name}</dd></div>
+          )}
+          {transaction.note && <div className="wide"><dt>Nota</dt><dd>{transaction.note}</dd></div>}
+          {transaction.source_import_id && <div className="wide"><dt>Origen del registro</dt><dd>Importado desde Excel</dd></div>}
+        </dl>
+        {receipt && (
+          <div className="transaction-detail-receipt">
+            <div><b>Comprobante adjunto</b><small>{receipt.original_name} · {formatFileSize(receipt.size_bytes)}</small></div>
+            <ReceiptButton receipt={receipt} />
+          </div>
+        )}
+      </section>
     </div>
   );
 }
@@ -3460,7 +3664,10 @@ function ReceiptButton({ receipt }: { receipt: TransactionReceipt }) {
       <button
         type="button"
         className="receipt-button"
-        onClick={() => void openReceipt()}
+        onClick={(event) => {
+          event.stopPropagation();
+          void openReceipt();
+        }}
         disabled={loading}
         aria-label={`Ver comprobante de ${receipt.original_name}`}
       >
@@ -3483,6 +3690,7 @@ function TransactionModal({
   userId,
   accounts,
   categories,
+  transactions,
   initialAccountId,
   initialKind,
   action,
@@ -3492,6 +3700,7 @@ function TransactionModal({
   userId: string;
   accounts: Account[];
   categories: Category[];
+  transactions: Transaction[];
   initialAccountId?: string;
   initialKind?: TransactionKind;
   action?: "add" | "withdraw";
@@ -3528,7 +3737,10 @@ function TransactionModal({
     [ocrBusy, setOcrBusy] = useState(false),
     [ocrProgress, setOcrProgress] = useState(0),
     [ocrProposal, setOcrProposal] = useState<ReceiptRecognitionProposal | null>(null),
-    [ocrError, setOcrError] = useState("");
+    [ocrError, setOcrError] = useState(""),
+    [step, setStep] = useState<"choose" | "form">(
+      initialKind || action ? "form" : "choose",
+    );
   useModalBehavior(onClose);
   useEffect(() => {
     return () => {
@@ -3554,6 +3766,7 @@ function TransactionModal({
   function chooseKind(value: TransactionKind) {
     patchDraft("kind", value);
     patchDraft("categoryId", "");
+    setStep("form");
   }
   function chooseReceipt(file?: File) {
     setFileError("");
@@ -3686,6 +3899,24 @@ function TransactionModal({
             <X />
           </button>
         </div>
+        {step === "choose" ? (
+          <div className="movement-type-choice">
+            <p>¿Qué movimiento quieres registrar?</p>
+            <div>
+              <button type="button" className="expense" onClick={() => chooseKind("expense")}>
+                <span><ArrowDownLeft /></span>
+                <b>Gasto</b>
+                <small>Dinero que sale de una cuenta o de efectivo.</small>
+              </button>
+              <button type="button" className="income" onClick={() => chooseKind("income")}>
+                <span><ArrowUpRight /></span>
+                <b>Ingreso</b>
+                <small>Dinero que entra a una de tus cuentas.</small>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
         <div className="kind-toggle">
           <button
             className={draft.kind === "expense" ? "active" : ""}
@@ -3722,7 +3953,7 @@ function TransactionModal({
           </label>
           <div className="form-grid">
             <label>
-              Cuenta
+              {draft.kind === "expense" ? "El gasto sale de" : "El ingreso entra a"}
               <span className="select-wrap">
                 <select
                   value={draft.accountId}
@@ -3731,7 +3962,7 @@ function TransactionModal({
                 >
                   {accounts.map((account) => (
                     <option key={account.id} value={account.id}>
-                      {account.name}
+                      {account.name} · {money.format(accountBalance(account, transactions))}
                     </option>
                   ))}
                 </select>
@@ -3880,6 +4111,8 @@ function TransactionModal({
             </button>
           </div>
         </form>
+          </>
+        )}
       </section>
     </div>
   );
@@ -3893,21 +4126,33 @@ function formatFileSize(bytes: number) {
 function GoalEntryModal({
   userId,
   goal,
+  accounts,
+  transactions,
+  savingsAccountIds,
   onClose,
   onSave,
 }: {
   userId: string;
   goal: FinancialGoal;
+  accounts: Account[];
+  transactions: Transaction[];
+  savingsAccountIds: Set<string>;
   onClose: () => void;
   onSave: (
     input: Pick<GoalEntry, "goal_id" | "amount" | "occurred_on" | "note">,
+    accountId?: string,
   ) => Promise<void>;
 }) {
+  const sourceAccounts = accounts.filter(
+    (account) =>
+      account.id !== goal.linked_account_id && !savingsAccountIds.has(account.id),
+  );
   const { draft, patchDraft, clearDraft, discardDraft } = useFormDraft(
     userId,
     `goal-entry:${goal.id}`,
     {
       amount: goal.planned_amount || (null as number | null),
+      accountId: sourceAccounts[0]?.id || "",
       date: todayIso,
       note: "",
     },
@@ -3930,7 +4175,7 @@ function GoalEntryModal({
         note: [draft.note.trim(), receiptFile ? `Comprobante: ${receiptFile.name}` : ""]
           .filter(Boolean)
           .join(" · ") || null,
-      });
+      }, goal.kind === "savings" ? draft.accountId : undefined);
       clearDraft();
     } catch (reason) {
       setError(readableAppError(reason, "No pudimos registrar este movimiento del plan."));
@@ -3978,6 +4223,25 @@ function GoalEntryModal({
           </div>
         </div>
         <form className="transaction-form" onSubmit={submit}>
+          {goal.kind === "savings" && (
+            <label>
+              Sacar dinero desde
+              <span className="select-wrap">
+                <select
+                  value={draft.accountId}
+                  onChange={(event) => patchDraft("accountId", event.target.value)}
+                  required
+                >
+                  {sourceAccounts.map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.name} · {money.format(accountBalance(account, transactions))}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown />
+              </span>
+            </label>
+          )}
           <label>
             Monto
             <MoneyInput
@@ -4029,7 +4293,10 @@ function GoalEntryModal({
             <button
               className="primary-button"
               disabled={
-                busy || draft.amount === null || draft.amount <= 0
+                busy ||
+                draft.amount === null ||
+                draft.amount <= 0 ||
+                (goal.kind === "savings" && !draft.accountId)
               }
             >
               {busy
@@ -4092,17 +4359,18 @@ function GoalHistoryModal({
         {sortedEntries.length ? (
           <div className="goal-history-list">
             {sortedEntries.map((entry) => {
-              const isAdjustment =
-                entry.note?.startsWith("Ajuste automático de ahorro:") ||
-                entry.amount < 0;
+              const isWithdrawal = goal.kind === "savings" && entry.amount < 0;
+              const isAdjustment = entry.note?.startsWith("Ajuste automático de ahorro:");
               return (
                 <article className="goal-history-row" key={entry.id}>
                   <div className="goal-history-copy">
                     <div className="goal-history-meta">
                       <span
-                        className={`goal-entry-badge ${isAdjustment ? "adjustment" : "contribution"}`}
+                        className={`goal-entry-badge ${isAdjustment || isWithdrawal ? "adjustment" : "contribution"}`}
                       >
-                        {isAdjustment
+                        {isWithdrawal
+                          ? "Retiro"
+                          : isAdjustment
                           ? "Ajuste manual"
                           : isInstallment
                             ? "Cuota"
@@ -4138,52 +4406,73 @@ function GoalHistoryModal({
   );
 }
 
-function SavingsAdjustModal({
+function SavingsWithdrawModal({
   userId,
   goal,
-  currentTotal,
+  accounts,
+  transactions,
+  savingsAccountIds,
   onClose,
   onSave,
 }: {
   userId: string;
   goal: FinancialGoal;
-  currentTotal: number;
+  accounts: Account[];
+  transactions: Transaction[];
+  savingsAccountIds: Set<string>;
   onClose: () => void;
-  onSave: (
-    goal: FinancialGoal,
-    totalAmount: number,
-    occurredOn: string,
-  ) => Promise<void>;
+  onSave: (input: {
+    goal_id: string;
+    account_id: string;
+    amount: number;
+    occurred_on: string;
+    note: string | null;
+  }) => Promise<void>;
 }) {
+  const pocket = accounts.find((account) => account.id === goal.linked_account_id);
+  const pocketBalance = pocket ? accountBalance(pocket, transactions) : 0;
+  const destinationAccounts = accounts.filter(
+    (account) =>
+      account.id !== goal.linked_account_id && !savingsAccountIds.has(account.id),
+  );
   const { draft, patchDraft, clearDraft, discardDraft } = useFormDraft(
     userId,
-    `savings-adjust:${goal.id}`,
-    { total: currentTotal as number | null, date: todayIso },
+    `savings-withdraw:${goal.id}`,
+    {
+      accountId: destinationAccounts[0]?.id || "",
+      amount: null as number | null,
+      date: todayIso,
+      note: "",
+    },
   );
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   useModalBehavior(onClose);
-  const difference =
-    draft.total === null ? null : draft.total - currentTotal;
-
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (
-      draft.total === null ||
-      draft.total < 0 ||
-      draft.total > MAX_COP_AMOUNT
+      !draft.accountId ||
+      draft.amount === null ||
+      draft.amount <= 0 ||
+      draft.amount > pocketBalance
     )
       return;
     setBusy(true);
     setError("");
     try {
-      await onSave(goal, draft.total, draft.date);
+      await onSave({
+        goal_id: goal.id,
+        account_id: draft.accountId,
+        amount: draft.amount,
+        occurred_on: draft.date,
+        note: draft.note.trim() || null,
+      });
       clearDraft();
     } catch (reason) {
       setError(
         reason instanceof Error
           ? reason.message
-          : "No pudimos guardar el ajuste de ahorro.",
+          : "No pudimos retirar el dinero del ahorro.",
       );
     } finally {
       setBusy(false);
@@ -4201,12 +4490,12 @@ function SavingsAdjustModal({
         className="modal goal-modal"
         role="dialog"
         aria-modal="true"
-        aria-labelledby="savings-adjust-modal-title"
+        aria-labelledby="savings-withdraw-modal-title"
       >
         <div className="modal-header">
           <div>
-            <p className="eyebrow">AJUSTE CON HISTORIAL</p>
-            <h3 id="savings-adjust-modal-title">Editar ahorro · {goal.name}</h3>
+            <p className="eyebrow">RETIRO DEL AHORRO</p>
+            <h3 id="savings-withdraw-modal-title">Retirar dinero · {goal.name}</h3>
           </div>
           <button
             type="button"
@@ -4222,24 +4511,40 @@ function SavingsAdjustModal({
             <Gamepad2 />
           </span>
           <div>
-            <small>Total registrado actualmente</small>
-            <b>{money.format(currentTotal)}</b>
+            <small>Disponible en el bolsillo</small>
+            <b>{money.format(pocketBalance)}</b>
           </div>
         </div>
         <form className="transaction-form" onSubmit={submit}>
           <label>
-            Total ahorrado correcto
+            Cuenta de destino
+            <span className="select-wrap">
+              <select
+                value={draft.accountId}
+                onChange={(event) => patchDraft("accountId", event.target.value)}
+                required
+              >
+                {destinationAccounts.map((account) => (
+                  <option key={account.id} value={account.id}>{account.name}</option>
+                ))}
+              </select>
+              <ChevronDown />
+            </span>
+          </label>
+          <label>
+            Monto a retirar
             <MoneyInput
-              min={0}
-              value={draft.total}
-              onValueChange={(value) => patchDraft("total", value)}
+              min={1}
+              max={pocketBalance}
+              value={draft.amount}
+              onValueChange={(value) => patchDraft("amount", value)}
               placeholder="$ 0"
               required
               autoFocus
             />
           </label>
           <label>
-            Fecha del ajuste
+            Fecha del retiro
             <input
               type="date"
               value={draft.date}
@@ -4247,14 +4552,15 @@ function SavingsAdjustModal({
               required
             />
           </label>
-          <p className="adjustment-preview">
-            {difference === null || difference === 0
-              ? "No hay diferencia por registrar."
-              : `${difference > 0 ? "Se sumará" : "Se restará"} ${money.format(Math.abs(difference))} mediante una entrada de ajuste.`}
-          </p>
-          <p className="muted">
-            El historial anterior se conserva; solo se añadirá la diferencia.
-          </p>
+          <label>
+            Descripción opcional
+            <input
+              maxLength={300}
+              value={draft.note}
+              onChange={(event) => patchDraft("note", event.target.value)}
+              placeholder="Ej. Compra o emergencia"
+            />
+          </label>
           {error && <p className="form-error">{error}</p>}
           <div className="draft-form-actions">
             <button
@@ -4268,10 +4574,14 @@ function SavingsAdjustModal({
             <button
               className="primary-button"
               disabled={
-                busy || draft.total === null || draft.total < 0
+                busy ||
+                !draft.accountId ||
+                draft.amount === null ||
+                draft.amount <= 0 ||
+                draft.amount > pocketBalance
               }
             >
-              {busy ? "Guardando…" : "Guardar ajuste"}
+              {busy ? "Retirando…" : "Retirar dinero"}
             </button>
           </div>
         </form>
@@ -4768,7 +5078,34 @@ function SharedGroupModal({ userId, contacts, onClose, onSave }: {
       <form className="transaction-form" onSubmit={submit}>
         <label>Nombre<input maxLength={100} value={draft.name} onChange={(event) => patchDraft("name", event.target.value)} required /></label>
         <label>Descripción<textarea value={draft.description} onChange={(event) => patchDraft("description", event.target.value)} /></label>
-        {contacts.length > 0 && <fieldset className="member-picker"><legend>Contactos registrados</legend>{contacts.map((contact) => <label key={contact.id}><input type="checkbox" checked={draft.contactIds.includes(contact.id)} onChange={(event) => patchDraft("contactIds", event.target.checked ? [...draft.contactIds, contact.id] : draft.contactIds.filter((id) => id !== contact.id))} /> {contact.name}</label>)}</fieldset>}
+        {contacts.length > 0 && (
+          <fieldset className="member-picker">
+            <legend>Contactos registrados</legend>
+            {contacts.map((contact) => (
+              <label key={contact.id}>
+                <input
+                  type="checkbox"
+                  checked={draft.contactIds.includes(contact.id)}
+                  onChange={(event) =>
+                    patchDraft(
+                      "contactIds",
+                      event.target.checked
+                        ? [...draft.contactIds, contact.id]
+                        : draft.contactIds.filter((id) => id !== contact.id),
+                    )
+                  }
+                />
+                <span className="member-picker-check" aria-hidden="true">
+                  <CheckCircle2 size={17} />
+                </span>
+                <span className="member-picker-copy">
+                  <b>{contact.name}</b>
+                  {contact.email && <small>{contact.email}</small>}
+                </span>
+              </label>
+            ))}
+          </fieldset>
+        )}
         <label>Invitados por nombre<textarea value={draft.guests} onChange={(event) => patchDraft("guests", event.target.value)} placeholder="Un nombre por línea o separados por coma" /></label>
         {error && <p className="form-error">{error}</p>}
         <div className="draft-form-actions"><button type="button" className="draft-discard-button" onClick={discardDraft}>Descartar</button><button className="primary-button" disabled={busy || !draft.name.trim()}>{busy ? "Creando…" : "Crear grupo"}</button></div>

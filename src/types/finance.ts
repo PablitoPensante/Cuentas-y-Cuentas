@@ -73,6 +73,7 @@ export type FinancialGoal = {
   kind: GoalKind;
   target_amount: number;
   planned_amount: number;
+  linked_account_id?: string | null;
   counterparty_contact_id?: string | null;
   principal_amount?: number | null;
   due_date?: string | null;
