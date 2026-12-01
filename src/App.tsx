@@ -3462,7 +3462,6 @@ function TransactionModal({
     amount: null as number | null,
     description: "",
     date: todayIso,
-    note: "",
     hadReceipt: false,
   };
   const { draft, patchDraft, clearDraft, discardDraft } = useFormDraft(
@@ -3542,15 +3541,17 @@ function TransactionModal({
         account.name.toLocaleLowerCase("es").includes(providerName.toLocaleLowerCase("es")),
       );
       if (matchingAccount) patchDraft("accountId", matchingAccount.id);
-      if (!draft.description.trim()) {
-        patchDraft("description", `Transferencia ${providerName}`);
-      }
       const details = [
         proposal.reference.value ? `Ref. ${proposal.reference.value}` : "",
         proposal.sender.value ? `De: ${proposal.sender.value}` : "",
         proposal.recipient.value ? `Para: ${proposal.recipient.value}` : "",
       ].filter(Boolean).join(" · ");
-      if (details && !draft.note.trim()) patchDraft("note", details);
+      if (!draft.description.trim()) {
+        patchDraft(
+          "description",
+          [`Transferencia ${providerName}`, details].filter(Boolean).join(" · ").slice(0, 160),
+        );
+      }
       const stored = JSON.parse(localStorage.getItem(`mis-cuentas:receipt-hashes:${userId}`) || "[]") as string[];
       if (stored.includes(proposal.fingerprint.fileHash)) {
         setOcrError("Este mismo comprobante ya fue usado antes. Revísalo para evitar un movimiento duplicado.");
@@ -3588,7 +3589,7 @@ function TransactionModal({
           category_id: draft.categoryId || null,
           amount: draft.amount,
           description: draft.description.trim(),
-          note: draft.note.trim() || null,
+          note: null,
           occurred_on: draft.date,
           source_import_id: null,
         },
@@ -3711,14 +3712,6 @@ function TransactionModal({
               value={draft.date}
               onChange={(event) => patchDraft("date", event.target.value)}
               required
-            />
-          </label>
-          <label>
-            Nota opcional
-            <textarea
-              maxLength={500}
-              value={draft.note}
-              onChange={(event) => patchDraft("note", event.target.value)}
             />
           </label>
           <fieldset className="receipt-fieldset">
