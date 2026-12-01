@@ -310,8 +310,9 @@ export async function loadFinanceData(): Promise<{
   ] = await Promise.all([
     api
       .from("accounts")
-      .select("id,name,kind,opening_balance,color,icon,is_active")
+      .select("id,name,kind,opening_balance,color,icon,is_active,sort_order")
       .eq("is_active", true)
+      .order("sort_order")
       .order("created_at"),
     api.from("categories").select("id,name,kind,color,icon").order("name"),
     api
@@ -344,6 +345,7 @@ export async function loadFinanceData(): Promise<{
     accounts: (accountResult.data || []).map((item) => ({
       ...item,
       opening_balance: Number(item.opening_balance),
+      sort_order: Number(item.sort_order),
     })) as Account[],
     categories: (categoryResult.data || []) as Category[],
     transactions: (transactionResult.data || []).map((item) => ({
@@ -646,7 +648,7 @@ export async function createAccount(
   const { data, error } = await client()
     .from("accounts")
     .insert({ ...input, user_id: await currentUserId() })
-    .select("id,name,kind,opening_balance,color,icon,is_active")
+    .select("id,name,kind,opening_balance,color,icon,is_active,sort_order")
     .single();
   if (error) throw error;
   return { ...data, opening_balance: Number(data.opening_balance) } as Account;
@@ -660,10 +662,42 @@ export async function updateAccount(
     .from("accounts")
     .update(input)
     .eq("id", id)
-    .select("id,name,kind,opening_balance,color,icon,is_active")
+    .select("id,name,kind,opening_balance,color,icon,is_active,sort_order")
     .single();
   if (error) throw error;
   return { ...data, opening_balance: Number(data.opening_balance) } as Account;
+}
+
+export async function createCategory(
+  input: Pick<Category, "name" | "kind" | "color" | "icon">,
+): Promise<Category> {
+  const name = input.name.trim();
+  if (!name || name.length > 60)
+    throw new Error("El nombre de la categoría no es válido");
+  const { data, error } = await client()
+    .from("categories")
+    .insert({ ...input, name, user_id: await currentUserId() })
+    .select("id,name,kind,color,icon")
+    .single();
+  if (error) throw error;
+  return data as Category;
+}
+
+export async function updateCategory(
+  id: string,
+  input: Pick<Category, "name" | "color">,
+): Promise<Category> {
+  const name = input.name.trim();
+  if (!name || name.length > 60)
+    throw new Error("El nombre de la categoría no es válido");
+  const { data, error } = await client()
+    .from("categories")
+    .update({ name, color: input.color })
+    .eq("id", id)
+    .select("id,name,kind,color,icon")
+    .single();
+  if (error) throw error;
+  return data as Category;
 }
 
 export async function deactivateAccount(id: string) {
@@ -671,6 +705,13 @@ export async function deactivateAccount(id: string) {
     .from("accounts")
     .update({ is_active: false })
     .eq("id", id);
+  if (error) throw error;
+}
+
+export async function reorderAccounts(accountIds: string[]): Promise<void> {
+  const { error } = await client().rpc("reorder_accounts", {
+    p_account_ids: accountIds,
+  });
   if (error) throw error;
 }
 

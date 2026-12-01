@@ -7,6 +7,7 @@ export type Account = {
   color: string;
   icon: string;
   is_active: boolean;
+  sort_order: number;
 };
 export type Category = {
   id: string;

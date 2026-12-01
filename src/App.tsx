@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   ChartPie,
   ChevronDown,
+  ChevronUp,
   Eye,
   EyeOff,
   FileSpreadsheet,
@@ -73,6 +74,7 @@ import {
   createSharedExpense,
   createSharedExpenseGroup,
   createAccount,
+  createCategory,
   createSignedReceiptUrl,
   deactivateAccount,
   deleteManagedProfile,
@@ -84,6 +86,7 @@ import {
   loadProfile,
   updateOwnProfile,
   requestEmailChange,
+  reorderAccounts,
   changeOwnPassword,
   loadSharedExpenseLedger,
   listFinancialContacts,
@@ -94,6 +97,7 @@ import {
   saveExcelModel,
   uploadTransactionReceipt,
   updateAccount,
+  updateCategory,
   updateFinancialPlan,
   upsertSharedExpenseSplits,
   transferBetweenAccounts,
@@ -791,6 +795,42 @@ function App() {
     setGoalEntries(refreshed.goalEntries);
     return created.length;
   }
+  async function saveExpenseCategory(input: { id?: string; name: string; color: string }) {
+    if (demoMode) {
+      const saved: Category = input.id
+        ? {
+            ...(categories.find((item) => item.id === input.id) as Category),
+            name: input.name.trim(),
+            color: input.color,
+          }
+        : {
+            id: crypto.randomUUID(),
+            name: input.name.trim(),
+            kind: "expense",
+            color: input.color,
+            icon: "expense",
+          };
+      setCategories((current) =>
+        input.id
+          ? current.map((item) => (item.id === saved.id ? saved : item))
+          : [...current, saved].sort((a, b) => a.name.localeCompare(b.name, "es")),
+      );
+      return;
+    }
+    const saved = input.id
+      ? await updateCategory(input.id, { name: input.name, color: input.color })
+      : await createCategory({
+          name: input.name,
+          color: input.color,
+          kind: "expense",
+          icon: "expense",
+        });
+    setCategories((current) =>
+      input.id
+        ? current.map((item) => (item.id === saved.id ? saved : item))
+        : [...current, saved].sort((a, b) => a.name.localeCompare(b.name, "es")),
+    );
+  }
   async function saveImportedExcelModel(input: {
     name: string;
     sheet_name: string;
@@ -828,6 +868,7 @@ function App() {
             id: crypto.randomUUID(),
             icon: "wallet",
             is_active: true,
+            sort_order: current.length,
           },
         ]);
     } else if (existing) {
@@ -851,6 +892,23 @@ function App() {
       setAccounts((current) =>
         current.filter((item) => item.id !== account.id),
       );
+    }
+  }
+  async function moveAccount(accountId: string, direction: -1 | 1) {
+    const from = accounts.findIndex((item) => item.id === accountId);
+    const to = from + direction;
+    if (from < 0 || to < 0 || to >= accounts.length) return;
+    const previous = accounts;
+    const reordered = [...accounts];
+    [reordered[from], reordered[to]] = [reordered[to], reordered[from]];
+    const normalized = reordered.map((item, index) => ({ ...item, sort_order: index }));
+    setAccounts(normalized);
+    if (demoMode) return;
+    try {
+      await reorderAccounts(normalized.map((item) => item.id));
+    } catch (reason) {
+      setAccounts(previous);
+      setGlobalNotice(readableAppError(reason, "No pudimos guardar el orden de las cuentas."));
     }
   }
   async function saveGoalEntry(
@@ -1456,6 +1514,7 @@ function App() {
             onAdd={() => setAccountModal("new")}
             onEdit={setAccountModal}
             onRemove={removeAccount}
+            onMove={moveAccount}
             onTransfer={setCapitalTransferModal}
             onTransaction={(account, kind) =>
               setTransactionModal({
@@ -1502,6 +1561,8 @@ function App() {
             profile={profile}
             model={excelModel}
             reminder={dailyReminder}
+            categories={categories}
+            onSaveCategory={saveExpenseCategory}
           />
         )}
       </main>
@@ -1824,6 +1885,18 @@ function Dashboard({
   const [expenseWidget, setExpenseWidget] = useState<"bars" | "pie">(() =>
     localStorage.getItem(EXPENSE_WIDGET_STORAGE_KEY) === "pie" ? "pie" : "bars",
   );
+  const [balanceBreakdownOpen, setBalanceBreakdownOpen] = useState(false);
+  const savingsAccountIds = new Set(
+    goals.flatMap((goal) => goal.linked_account_id ? [goal.linked_account_id] : []),
+  );
+  const accountBreakdown = accounts.map((account) => ({
+    ...account,
+    balance: accountBalance(account, transactions),
+    isSavings: savingsAccountIds.has(account.id),
+  }));
+  const availableBalance = accountBreakdown
+    .filter((account) => !account.isSavings)
+    .reduce((sum, account) => sum + account.balance, 0);
   const recent = transactions.slice(0, 5);
   const realExpenses = transactions.filter(
     (item) => item.kind === "expense" && !item.is_transfer,
@@ -1883,16 +1956,41 @@ function Dashboard({
         <div className="balance-orbit orbit-two" />
         <div className="balance-top">
           <span>
-            <WalletCards size={16} /> Capital disponible
+            <WalletCards size={16} /> Dinero disponible
           </span>
           <button className="icon-button pale" onClick={onToggleBalance}>
             {showBalance ? <Eye size={20} /> : <EyeOff size={20} />}
           </button>
         </div>
         <strong>
-          {showBalance ? money.format(totals.balance) : "••••••••"}
+          {showBalance ? money.format(availableBalance) : "••••••••"}
         </strong>
-        <p>Saldo consolidado de tus cuentas activas</p>
+        <p className="balance-total">
+          Total {showBalance ? money.format(totals.balance) : "••••••••"} incluyendo bolsillos
+        </p>
+        <button
+          type="button"
+          className="balance-breakdown-toggle"
+          onClick={() => setBalanceBreakdownOpen((current) => !current)}
+          aria-expanded={balanceBreakdownOpen}
+        >
+          <span>Distribución por cuentas</span>
+          <ChevronDown className={balanceBreakdownOpen ? "open" : ""} size={18} />
+        </button>
+        {balanceBreakdownOpen && (
+          <div className="balance-breakdown">
+            {accountBreakdown.map((account) => (
+              <div key={account.id}>
+                <i style={{ background: account.color }} aria-hidden="true" />
+                <span>
+                  <b>{account.name}</b>
+                  <small>{account.isSavings ? "Ahorro reservado" : account.kind === "cash" ? "Efectivo" : account.kind === "pocket" ? "Bolsillo" : "Cuenta"}</small>
+                </span>
+                <strong>{showBalance ? money.format(account.balance) : "••••••"}</strong>
+              </div>
+            ))}
+          </div>
+        )}
         <div className="balance-stats">
           <div>
             <span className="stat-icon income">
@@ -2550,6 +2648,7 @@ function Accounts({
   onAdd,
   onEdit,
   onRemove,
+  onMove,
   onTransaction,
   onTransfer,
 }: {
@@ -2559,10 +2658,25 @@ function Accounts({
   onAdd: () => void;
   onEdit: (account: Account) => void;
   onRemove: (account: Account) => Promise<void>;
+  onMove: (accountId: string, direction: -1 | 1) => Promise<void>;
   onTransaction: (account: Account, kind: TransactionKind) => void;
   onTransfer: (account: Account) => void;
 }) {
   const [confirming, setConfirming] = useState<string | null>(null);
+  const [removeError, setRemoveError] = useState("");
+  const [removing, setRemoving] = useState(false);
+  async function confirmRemove(account: Account) {
+    setRemoving(true);
+    setRemoveError("");
+    try {
+      await onRemove(account);
+      setConfirming(null);
+    } catch (reason) {
+      setRemoveError(readableAppError(reason, "No pudimos quitar esta cuenta."));
+    } finally {
+      setRemoving(false);
+    }
+  }
   return (
     <section className="card full-card accounts-manager">
       <div className="section-heading">
@@ -2579,7 +2693,7 @@ function Accounts({
         movimientos históricos.
       </p>
       <div className="accounts-detail-grid">
-        {accounts.map((account) => {
+        {accounts.map((account, accountIndex) => {
           const isCapital = account.name.trim().toLocaleLowerCase("es") === "capital";
           const isSavingsPocket = savingsAccountIds.has(account.id);
           const related = transactions.filter(
@@ -2614,6 +2728,22 @@ function Accounts({
                   </small>
                 </div>
                 <div className="account-actions">
+                  <button
+                    aria-label={`Subir prioridad de ${account.name}`}
+                    title="Subir en los selectores"
+                    onClick={() => void onMove(account.id, -1)}
+                    disabled={accountIndex === 0}
+                  >
+                    <ChevronUp size={16} />
+                  </button>
+                  <button
+                    aria-label={`Bajar prioridad de ${account.name}`}
+                    title="Bajar en los selectores"
+                    onClick={() => void onMove(account.id, 1)}
+                    disabled={accountIndex === accounts.length - 1}
+                  >
+                    <ChevronDown size={16} />
+                  </button>
                   {!isSavingsPocket && (
                     <>
                       <button
@@ -2625,9 +2755,10 @@ function Accounts({
                       <button
                         className="danger"
                         aria-label={`Quitar ${account.name}`}
-                        onClick={() => setConfirming(account.id)}
-                        disabled={isCapital}
-                        title={isCapital ? "Capital es la cuenta automática del sistema" : undefined}
+                        onClick={() => {
+                          setRemoveError("");
+                          setConfirming(account.id);
+                        }}
                       >
                         <Trash2 size={16} />
                       </button>
@@ -2689,16 +2820,19 @@ function Accounts({
               </div>
               {confirming === account.id && (
                 <div className="deactivate-confirm">
-                  <span>¿Quitar de tus cuentas activas?</span>
+                  <span>
+                    {isCapital
+                      ? "¿Quitar Capital? Los movimientos anteriores se conservarán, pero las filas de Excel que no indiquen una cuenta ya no podrán importarse."
+                      : "¿Quitar de tus cuentas activas?"}
+                  </span>
+                  {removeError && <small className="form-error">{removeError}</small>}
                   <button
-                    onClick={() => {
-                      void onRemove(account);
-                      setConfirming(null);
-                    }}
+                    onClick={() => void confirmRemove(account)}
+                    disabled={removing}
                   >
-                    Sí, quitar
+                    {removing ? "Quitando…" : "Sí, quitar"}
                   </button>
-                  <button onClick={() => setConfirming(null)}>Cancelar</button>
+                  <button onClick={() => setConfirming(null)} disabled={removing}>Cancelar</button>
                 </div>
               )}
             </article>
@@ -2714,11 +2848,15 @@ function SettingsScreen({
   profile,
   model,
   reminder,
+  categories,
+  onSaveCategory,
 }: {
   demoMode: boolean;
   profile: UserProfile | null;
   model: ExcelModel | null;
   reminder: DailyReminderController;
+  categories: Category[];
+  onSaveCategory: (input: { id?: string; name: string; color: string }) => Promise<void>;
 }) {
   const [passkeyBusy, setPasskeyBusy] = useState(false);
   const [passkeyMessage, setPasskeyMessage] = useState("");
@@ -2749,6 +2887,10 @@ function SettingsScreen({
   return (
     <div className="settings-layout">
       {profile?.role === "owner" && !demoMode && <OwnerProfilesPanel />}
+      <CategorySettingsSection
+        categories={categories}
+        onSave={onSaveCategory}
+      />
       <section className="card full-card settings-card security-settings-card">
         <p className="eyebrow">SEGURIDAD</p>
         <h3>Acceso con huella o passkey</h3>
@@ -2896,6 +3038,109 @@ function SettingsScreen({
         </div>
       </section>
     </div>
+  );
+}
+
+function CategorySettingsSection({
+  categories,
+  onSave,
+}: {
+  categories: Category[];
+  onSave: (input: { id?: string; name: string; color: string }) => Promise<void>;
+}) {
+  const expenseCategories = categories.filter((item) => item.kind === "expense");
+  const [editing, setEditing] = useState<Category | null>(null);
+  const [name, setName] = useState("");
+  const [color, setColor] = useState("#3ce28b");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+
+  function resetForm() {
+    setEditing(null);
+    setName("");
+    setColor("#3ce28b");
+  }
+
+  function beginEdit(category: Category) {
+    setEditing(category);
+    setName(category.name);
+    setColor(category.color);
+    setMessage("");
+    setError("");
+  }
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!name.trim()) return;
+    setBusy(true);
+    setMessage("");
+    setError("");
+    try {
+      await onSave({ id: editing?.id, name: name.trim(), color });
+      setMessage(editing ? "Categoría actualizada correctamente." : "Categoría añadida correctamente.");
+      resetForm();
+    } catch (reason) {
+      setError(readableAppError(reason, "No pudimos guardar la categoría."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="card full-card settings-card category-settings-card">
+      <p className="eyebrow">ORGANIZACIÓN</p>
+      <h3>Categorías de gastos</h3>
+      <p className="muted settings-intro">
+        Añade o edita las categorías que usas al registrar gastos. Esta lista pertenece únicamente a tu perfil.
+      </p>
+      <form className="category-settings-form" onSubmit={submit}>
+        <label>
+          Nombre
+          <input
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="Ej. Mascotas"
+            maxLength={60}
+            required
+          />
+        </label>
+        <label className="category-color-field">
+          Color
+          <span>
+            <input
+              type="color"
+              value={color}
+              onChange={(event) => setColor(event.target.value)}
+              aria-label="Color de la categoría"
+            />
+            <b>{color.toUpperCase()}</b>
+          </span>
+        </label>
+        <button className="compact-primary" type="submit" disabled={busy || !name.trim()}>
+          {editing ? <Pencil size={16} /> : <Plus size={16} />}
+          {busy ? "Guardando…" : editing ? "Guardar cambios" : "Añadir categoría"}
+        </button>
+        {editing && (
+          <button className="secondary-button" type="button" onClick={resetForm} disabled={busy}>
+            Cancelar
+          </button>
+        )}
+      </form>
+      {message && <p className="category-settings-message success">{message}</p>}
+      {error && <p className="category-settings-message error">{error}</p>}
+      <div className="category-settings-list">
+        {expenseCategories.map((category) => (
+          <article key={category.id} className={editing?.id === category.id ? "editing" : ""}>
+            <i style={{ background: category.color }} aria-hidden="true" />
+            <span>{category.name}</span>
+            <button type="button" className="icon-button" onClick={() => beginEdit(category)} aria-label={`Editar ${category.name}`}>
+              <Pencil size={16} />
+            </button>
+          </article>
+        ))}
+      </div>
+    </section>
   );
 }
 

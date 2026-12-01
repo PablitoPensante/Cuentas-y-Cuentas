@@ -8,6 +8,7 @@ export const demoAccounts: Account[] = [
     color: "#3ce28b",
     icon: "wallet",
     is_active: true,
+    sort_order: 0,
   },
   {
     id: "demo-nequi",
@@ -17,6 +18,7 @@ export const demoAccounts: Account[] = [
     color: "#9b59d0",
     icon: "wallet",
     is_active: true,
+    sort_order: 1,
   },
   {
     id: "demo-efectivo",
@@ -26,6 +28,7 @@ export const demoAccounts: Account[] = [
     color: "#d99b35",
     icon: "wallet",
     is_active: true,
+    sort_order: 2,
   },
   {
     id: "demo-davivienda",
@@ -35,6 +38,7 @@ export const demoAccounts: Account[] = [
     color: "#25b17b",
     icon: "wallet",
     is_active: true,
+    sort_order: 3,
   },
   {
     id: "demo-daviplata",
@@ -44,6 +48,7 @@ export const demoAccounts: Account[] = [
     color: "#e65f68",
     icon: "wallet",
     is_active: true,
+    sort_order: 4,
   },
 ];
 export const demoCategories: Category[] = [

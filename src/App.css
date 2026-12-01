@@ -1263,6 +1263,99 @@ textarea:focus {
   margin: 8px 0 22px;
   line-height: 1.5;
 }
+.category-settings-form {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) 180px auto auto;
+  align-items: end;
+  gap: 12px;
+}
+.category-settings-form > label {
+  display: grid;
+  gap: 7px;
+  color: #89968f;
+  font-size: 12px;
+  font-weight: 800;
+}
+.category-settings-form input {
+  min-height: 44px;
+}
+.category-color-field > span {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 5px 11px;
+  border: 1px solid #2b3745;
+  border-radius: 12px;
+  background: #0d131c;
+}
+.category-color-field input[type="color"] {
+  width: 34px;
+  min-height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  cursor: pointer;
+}
+.category-color-field b {
+  color: #dce4e0;
+  font-size: 12px;
+}
+.category-settings-form .compact-primary,
+.category-settings-form .secondary-button {
+  min-height: 44px;
+  white-space: nowrap;
+}
+.category-settings-message {
+  margin: 13px 0 0;
+  font-size: 12px;
+  font-weight: 800;
+}
+.category-settings-message.success { color: #55e69b; }
+.category-settings-message.error { color: #ff7d89; }
+.category-settings-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  margin-top: 18px;
+}
+.category-settings-list article {
+  display: grid;
+  grid-template-columns: 13px minmax(0, 1fr) 36px;
+  align-items: center;
+  gap: 11px;
+  min-height: 52px;
+  padding: 7px 8px 7px 14px;
+  border: 1px solid #293642;
+  border-radius: 13px;
+  background: #0d141d;
+}
+.category-settings-list article.editing {
+  border-color: #3ce28b;
+  box-shadow: 0 0 0 2px #3ce28b22;
+}
+.category-settings-list article > i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+}
+.category-settings-list article > span {
+  overflow: hidden;
+  color: #e4ebe7;
+  font-size: 13px;
+  font-weight: 800;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 820px) {
+  .category-settings-form { grid-template-columns: minmax(0, 1fr) 150px; }
+  .category-settings-form > button { width: 100%; }
+}
+@media (max-width: 560px) {
+  .category-settings-form,
+  .category-settings-list { grid-template-columns: 1fr; }
+}
 .reminder-control-row,
 .reminder-time-row,
 .reminder-permission {
@@ -1563,7 +1656,75 @@ textarea:focus {
 .balance-card > p {
   font-size: 14px;
   color: #799c8c;
-  margin-bottom: 35px;
+  margin-bottom: 18px;
+}
+.balance-breakdown-toggle {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 43px;
+  margin-bottom: 20px;
+  padding: 9px 13px;
+  border: 1px solid #72daa62b;
+  border-radius: 13px;
+  background: #07171070;
+  color: #b8d9ca;
+  font-size: 12px;
+  font-weight: 800;
+}
+.balance-breakdown-toggle svg {
+  transition: transform .2s ease;
+}
+.balance-breakdown-toggle svg.open {
+  transform: rotate(180deg);
+}
+.balance-breakdown {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: -10px 0 22px;
+}
+.balance-breakdown > div {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 11px;
+  border: 1px solid #72daa61f;
+  border-radius: 12px;
+  background: #07171080;
+}
+.balance-breakdown > div > i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.balance-breakdown > div > span {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+.balance-breakdown > div b {
+  overflow: hidden;
+  color: #dff3e9;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.balance-breakdown > div small {
+  color: #76998a;
+  font-size: 9px;
+}
+.balance-breakdown > div > strong {
+  color: #f0faf5;
+  font: 800 12px Manrope;
+  white-space: nowrap;
 }
 .balance-stats {
   border-color: #7ce7ac24;
@@ -1932,6 +2093,9 @@ textarea {
   .topbar h2 {
     font-size: 28px;
   }
+}
+@media (max-width: 520px) {
+  .balance-breakdown { grid-template-columns: 1fr; }
 }
 
 .excel-page {
@@ -3584,6 +3748,10 @@ textarea {
 .account-actions button.danger {
   color: #ff7b84;
 }
+.account-actions button:disabled {
+  cursor: default;
+  opacity: 0.3;
+}
 .account-current {
   display: block;
   color: #f2f7f4;
@@ -3918,6 +4086,15 @@ textarea {
   color: #27342f;
   background: #f7faf8;
   border-color: #dce5e0;
+}
+:root[data-theme="light"] .category-color-field > span,
+:root[data-theme="light"] .category-settings-list article {
+  background: #f7faf8;
+  border-color: #dce5e0;
+}
+:root[data-theme="light"] .category-color-field b,
+:root[data-theme="light"] .category-settings-list article > span {
+  color: #27342f;
 }
 :root[data-theme="light"] .managed-profile-list-title {
   color: #27342f;
