@@ -730,6 +730,14 @@ export async function listSharedExpenseGroups(): Promise<SharedExpenseGroup[]> {
   return (data || []) as SharedExpenseGroup[];
 }
 
+export async function deleteSharedExpenseGroup(groupId: string): Promise<void> {
+  if (!UUID_PATTERN.test(groupId)) throw new Error("El grupo no es válido");
+  const { error } = await client().rpc("delete_shared_expense_group", {
+    p_group_id: groupId,
+  });
+  if (error) throw error;
+}
+
 export async function listSharedGroupMembers(
   groupId: string,
 ): Promise<SharedGroupMember[]> {
@@ -824,6 +832,15 @@ export async function listSharedExpenses(
     .order("created_at", { ascending: false });
   if (error) throw error;
   return (data || []).map(mapSharedExpense);
+}
+
+export async function deleteSharedExpense(expenseId: string): Promise<void> {
+  if (!UUID_PATTERN.test(expenseId)) throw new Error("El gasto no es válido");
+  const { error } = await client()
+    .from("shared_expenses")
+    .delete()
+    .eq("id", expenseId);
+  if (error) throw error;
 }
 
 export async function upsertSharedExpenseSplits(

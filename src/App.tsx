@@ -74,6 +74,8 @@ import {
   createAccount,
   createSignedReceiptUrl,
   deactivateAccount,
+  deleteSharedExpense,
+  deleteSharedExpenseGroup,
   ensureStarterData,
   loadActiveExcelModel,
   loadFinanceData,
@@ -1007,6 +1009,10 @@ function App() {
       | "metadata"
     >;
     allocations: Array<{ member_id: string; allocation_value: number }>;
+    initialPayment: Pick<
+      SharedExpensePayment,
+      "member_id" | "amount" | "paid_on" | "note"
+    > | null;
   }) {
     if (!selectedSharedGroupId || !sharedLedger) return;
     const expense = demoMode
@@ -1024,6 +1030,7 @@ function App() {
           group_id: selectedSharedGroupId,
         });
     let splits: SharedExpenseSplit[];
+    let initialPayment: SharedExpensePayment | null = null;
     if (demoMode) {
       const values = input.allocations.map((item) => item.allocation_value);
       const totalValue = values.reduce((sum, value) => sum + value, 0) || 1;
@@ -1050,8 +1057,28 @@ function App() {
         calculated_at: new Date().toISOString(),
         created_at: new Date().toISOString(),
       }));
+      if (input.initialPayment) {
+        initialPayment = {
+          ...input.initialPayment,
+          expense_id: expense.id,
+          id: crypto.randomUUID(),
+          created_by: profile?.id || "demo-owner",
+          created_at: new Date().toISOString(),
+        };
+      }
     } else {
-      splits = await upsertSharedExpenseSplits(expense.id, input.allocations);
+      try {
+        splits = await upsertSharedExpenseSplits(expense.id, input.allocations);
+        if (input.initialPayment) {
+          initialPayment = await addSharedExpensePayment({
+            ...input.initialPayment,
+            expense_id: expense.id,
+          });
+        }
+      } catch (reason) {
+        await deleteSharedExpense(expense.id).catch(() => undefined);
+        throw reason;
+      }
     }
     setSharedLedger((current) =>
       current
@@ -1059,10 +1086,47 @@ function App() {
             ...current,
             expenses: [expense, ...current.expenses],
             splits: [...current.splits, ...splits],
+            payments: initialPayment
+              ? [...current.payments, initialPayment]
+              : current.payments,
           }
         : current,
     );
     setSharedExpenseModalOpen(false);
+  }
+  async function removeSharedGroup(groupId: string) {
+    if (demoMode) {
+      const remaining = sharedGroups.filter((group) => group.id !== groupId);
+      setSharedGroups(remaining);
+      setSelectedSharedGroupId(remaining[0]?.id || "");
+      setSharedLedger(null);
+      return;
+    }
+    await deleteSharedExpenseGroup(groupId);
+    const remaining = sharedGroups.filter((group) => group.id !== groupId);
+    setSharedGroups(remaining);
+    setSelectedSharedGroupId(remaining[0]?.id || "");
+    setSharedLedger(null);
+  }
+  async function removeSharedExpense(expenseId: string) {
+    if (demoMode) {
+      setSharedLedger((current) =>
+        current
+          ? {
+              ...current,
+              expenses: current.expenses.filter((item) => item.id !== expenseId),
+              splits: current.splits.filter((item) => item.expense_id !== expenseId),
+              payments: current.payments.filter((item) => item.expense_id !== expenseId),
+              settlements: current.settlements.map((item) =>
+                item.expense_id === expenseId ? { ...item, expense_id: null } : item,
+              ),
+            }
+          : current,
+      );
+      return;
+    }
+    await deleteSharedExpense(expenseId);
+    if (selectedSharedGroupId) await refreshSharedLedger(selectedSharedGroupId);
   }
   async function saveSharedPayment(
     input: Pick<SharedExpensePayment, "expense_id" | "member_id" | "amount" | "paid_on" | "note">,
@@ -1350,15 +1414,21 @@ function App() {
         )}
         {screen === "compartidos" && (
           <SharedExpensesModule
+            currentUserId={profile?.id || (demoMode ? "demo-owner" : "")}
             groups={sharedGroups}
             selectedGroupId={selectedSharedGroupId}
             ledger={sharedLedger}
             loading={sharedLoading}
-            onSelectGroup={setSelectedSharedGroupId}
+            onSelectGroup={(id) => {
+              setSharedLoading(true);
+              setSelectedSharedGroupId(id);
+            }}
             onNewGroup={() => setSharedGroupModalOpen(true)}
             onNewExpense={() => setSharedExpenseModalOpen(true)}
             onNewPayment={() => setSharedPaymentModalOpen(true)}
             onNewSettlement={() => setSharedSettlementModalOpen(true)}
+            onDeleteGroup={removeSharedGroup}
+            onDeleteExpense={removeSharedExpense}
           />
         )}
         {screen === "excel" && (
@@ -1998,6 +2068,7 @@ function GoalsPanel({
 }
 
 function SharedExpensesModule({
+  currentUserId,
   groups,
   selectedGroupId,
   ledger,
@@ -2007,7 +2078,10 @@ function SharedExpensesModule({
   onNewExpense,
   onNewPayment,
   onNewSettlement,
+  onDeleteGroup,
+  onDeleteExpense,
 }: {
+  currentUserId: string;
   groups: SharedExpenseGroup[];
   selectedGroupId: string;
   ledger: SharedLedger | null;
@@ -2017,14 +2091,50 @@ function SharedExpensesModule({
   onNewExpense: () => void;
   onNewPayment: () => void;
   onNewSettlement: () => void;
+  onDeleteGroup: (id: string) => Promise<void>;
+  onDeleteExpense: (id: string) => Promise<void>;
 }) {
+  const [confirmGroupDelete, setConfirmGroupDelete] = useState(false);
+  const [confirmExpenseDelete, setConfirmExpenseDelete] = useState<string | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
   const memberName = (id: string) =>
     ledger?.members.find((member) => member.id === id)?.display_name || "Participante";
+  const admin = ledger?.members.find((member) => member.role === "admin");
+  const calculableExpenses = (ledger?.expenses || []).filter(
+    (expense) => expense.status !== "void",
+  );
+  const calculableExpenseIds = new Set(calculableExpenses.map((expense) => expense.id));
+  const inferredPayments = calculableExpenses
+    .filter(
+      (expense) =>
+        !(ledger?.payments || []).some((payment) => payment.expense_id === expense.id) &&
+        expense.metadata?.payment_pending !== true,
+    )
+    .map((expense) => ({
+      expense_id: expense.id,
+      member_id:
+        ledger?.members.find((member) => member.profile_id === expense.created_by)?.id ||
+        admin?.id ||
+        "",
+      amount: expense.amount,
+      inferred: true,
+    }))
+    .filter((payment) => payment.member_id);
+  const effectivePayments = [
+    ...(ledger?.payments || [])
+      .filter((payment) => calculableExpenseIds.has(payment.expense_id))
+      .map((payment) => ({ ...payment, inferred: false })),
+    ...inferredPayments,
+  ];
   const balances = (ledger?.members || []).map((member) => {
     const due = (ledger?.splits || [])
-      .filter((split) => split.member_id === member.id)
+      .filter(
+        (split) =>
+          split.member_id === member.id && calculableExpenseIds.has(split.expense_id),
+      )
       .reduce((sum, split) => sum + split.amount_due, 0);
-    const paid = (ledger?.payments || [])
+    const paid = effectivePayments
       .filter((payment) => payment.member_id === member.id)
       .reduce((sum, payment) => sum + payment.amount, 0);
     const settled = (ledger?.settlements || []).reduce(
@@ -2034,10 +2144,48 @@ function SharedExpensesModule({
         (settlement.to_member_id === member.id ? settlement.amount : 0),
       0,
     );
-    return { member, balance: due - paid - settled };
+    return { member, due, paid, settled, balance: due - paid - settled };
   });
-  const admin = ledger?.members.find((member) => member.role === "admin");
-  const transfers = calculateSharedTransfers(balances, admin || null);
+  const transfers = calculateSharedTransfers(balances);
+  const totalSpent = calculableExpenses.reduce((sum, expense) => sum + expense.amount, 0);
+  const totalPaid = effectivePayments.reduce((sum, payment) => sum + payment.amount, 0);
+  const totalSettled = (ledger?.settlements || []).reduce(
+    (sum, settlement) => sum + settlement.amount,
+    0,
+  );
+  const activeGroup = groups.find((group) => group.id === selectedGroupId);
+  const canManageGroup = Boolean(
+    ledger?.members.some(
+      (member) => member.profile_id === currentUserId && member.role === "admin",
+    ),
+  );
+
+  async function confirmDeleteGroupAction() {
+    if (!activeGroup) return;
+    setDeleteBusy(true);
+    setDeleteError("");
+    try {
+      await onDeleteGroup(activeGroup.id);
+      setConfirmGroupDelete(false);
+    } catch (reason) {
+      setDeleteError(readableAppError(reason, "No pudimos borrar el grupo."));
+    } finally {
+      setDeleteBusy(false);
+    }
+  }
+
+  async function confirmDeleteExpenseAction(expenseId: string) {
+    setDeleteBusy(true);
+    setDeleteError("");
+    try {
+      await onDeleteExpense(expenseId);
+      setConfirmExpenseDelete(null);
+    } catch (reason) {
+      setDeleteError(readableAppError(reason, "No pudimos borrar el gasto."));
+    } finally {
+      setDeleteBusy(false);
+    }
+  }
 
   return (
     <section className="shared-module">
@@ -2057,7 +2205,7 @@ function SharedExpensesModule({
             <label>
               Grupo
               <span className="select-wrap">
-                <select value={selectedGroupId} onChange={(event) => onSelectGroup(event.target.value)}>
+                <select value={selectedGroupId} onChange={(event) => { setConfirmGroupDelete(false); setConfirmExpenseDelete(null); setDeleteError(""); onSelectGroup(event.target.value); }}>
                   {groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
                 </select>
                 <ChevronDown />
@@ -2067,10 +2215,50 @@ function SharedExpensesModule({
               <button onClick={onNewExpense}><Plus size={16} /> Gasto</button>
               <button onClick={onNewPayment}><HandCoins size={16} /> Aporte</button>
               <button onClick={onNewSettlement}><ArrowUpRight size={16} /> Pago entre personas</button>
+              {canManageGroup && (
+                <button className="shared-delete-trigger" onClick={() => setConfirmGroupDelete(true)}>
+                  <Trash2 size={16} /> Borrar grupo
+                </button>
+              )}
             </div>
           </div>
+          {confirmGroupDelete && activeGroup && (
+            <div className="shared-delete-confirm card" role="alert">
+              <div>
+                <b>¿Borrar “{activeGroup.name}”?</b>
+                <span>Se eliminarán sus gastos, reparticiones, aportes y pagos entre personas.</span>
+              </div>
+              <button type="button" className="danger" disabled={deleteBusy} onClick={() => void confirmDeleteGroupAction()}>
+                {deleteBusy ? "Borrando…" : "Sí, borrar todo"}
+              </button>
+              <button type="button" disabled={deleteBusy} onClick={() => setConfirmGroupDelete(false)}>Cancelar</button>
+            </div>
+          )}
+          {deleteError && <p className="form-error" role="alert">{deleteError}</p>}
           {loading ? <EmptyState text="Cargando el grupo…" /> : ledger && (
-            <div className="shared-layout">
+            <>
+              <div className="shared-metrics-grid">
+                <article><span>Total gastado</span><strong>{money.format(totalSpent)}</strong><small>{calculableExpenses.length} gasto{calculableExpenses.length === 1 ? "" : "s"}</small></article>
+                <article><span>Pagado al comercio</span><strong>{money.format(totalPaid)}</strong><small>{Math.max(0, totalSpent - totalPaid) > 0 ? `Faltan ${money.format(Math.max(0, totalSpent - totalPaid))}` : "Todo cubierto"}</small></article>
+                <article><span>Pagos entre personas</span><strong>{money.format(totalSettled)}</strong><small>Reembolsos registrados</small></article>
+                <article><span>Saldo por ajustar</span><strong>{money.format(transfers.reduce((sum, item) => sum + item.amount, 0))}</strong><small>{transfers.length} pago{transfers.length === 1 ? "" : "s"} pendiente{transfers.length === 1 ? "" : "s"}</small></article>
+              </div>
+              <div className="shared-member-breakdown card">
+                <div className="section-heading"><div><p className="eyebrow">POR PERSONA</p><h3>Aportes y responsabilidad</h3></div></div>
+                <div className="shared-member-grid">
+                  {balances.map(({ member, due, paid, balance }) => (
+                    <article key={member.id}>
+                      <b>{member.display_name}</b>
+                      <span>Le corresponde <strong>{money.format(due)}</strong></span>
+                      <span>Pagó <strong>{money.format(paid)}</strong></span>
+                      <em className={balance > 0.5 ? "owes" : balance < -0.5 ? "receives" : "even"}>
+                        {balance > 0.5 ? `Debe ${money.format(balance)}` : balance < -0.5 ? `Debe recibir ${money.format(-balance)}` : "Al día"}
+                      </em>
+                    </article>
+                  ))}
+                </div>
+              </div>
+              <div className="shared-layout">
               <section className="card shared-summary">
                 <div className="section-heading"><div><p className="eyebrow">RESUMEN</p><h3>Quién debe a quién</h3></div></div>
                 <div className="shared-balance-list">
@@ -2087,22 +2275,42 @@ function SharedExpensesModule({
                 <div className="section-heading"><div><p className="eyebrow">DETALLE</p><h3>Gastos del grupo</h3></div></div>
                 {ledger.expenses.length ? ledger.expenses.map((expense) => {
                   const splits = ledger.splits.filter((split) => split.expense_id === expense.id);
-                  const paid = ledger.payments.filter((payment) => payment.expense_id === expense.id).reduce((sum, payment) => sum + payment.amount, 0);
+                  const expensePayments = effectivePayments.filter((payment) => payment.expense_id === expense.id);
+                  const paid = expensePayments.reduce((sum, payment) => sum + payment.amount, 0);
                   const settled = paid >= expense.amount;
+                  const canDeleteExpense = canManageGroup || expense.created_by === currentUserId;
                   return (
                     <article className="shared-expense-card" key={expense.id}>
                       <div><b>{expense.title}</b><span>{shortDate.format(toDate(expense.occurred_on))} · {splitMethodLabel(expense.split_method)}</span></div>
                       <strong>{money.format(expense.amount)}</strong>
-                      <span className={`shared-state ${settled ? "settled" : expense.status}`}>{settled ? "Pagado" : expense.status === "void" ? "Anulado" : "Pendiente"}</span>
+                      <span className={`shared-state ${settled ? "settled" : expense.status}`}>{settled ? "Cubierto" : expense.status === "void" ? "Anulado" : `Faltan ${money.format(expense.amount - paid)}`}</span>
                       <div className="shared-split-chips">
                         {splits.map((split) => <span key={split.id}>{memberName(split.member_id)}: {money.format(split.amount_due)}</span>)}
                       </div>
+                      <div className="shared-payment-detail">
+                        <small>Pagaron:</small>
+                        {expensePayments.length ? expensePayments.map((payment, index) => (
+                          <span key={`${payment.member_id}-${index}`}>{memberName(payment.member_id)}: {money.format(payment.amount)}{payment.inferred ? " (inferido)" : ""}</span>
+                        )) : <span>Nadie todavía</span>}
+                      </div>
                       {typeof expense.metadata?.receipt_name === "string" && <small>Comprobante: {expense.metadata.receipt_name}</small>}
+                      {canDeleteExpense && (
+                        confirmExpenseDelete === expense.id ? (
+                          <div className="shared-expense-delete-confirm">
+                            <span>¿Eliminar este gasto y sus aportes?</span>
+                            <button className="danger" disabled={deleteBusy} onClick={() => void confirmDeleteExpenseAction(expense.id)}>Eliminar</button>
+                            <button disabled={deleteBusy} onClick={() => setConfirmExpenseDelete(null)}>Cancelar</button>
+                          </div>
+                        ) : (
+                          <button className="shared-expense-delete" onClick={() => setConfirmExpenseDelete(expense.id)}><Trash2 size={14} /> Borrar gasto</button>
+                        )
+                      )}
                     </article>
                   );
                 }) : <EmptyState text="Aún no hay gastos en este grupo." />}
               </section>
-            </div>
+              </div>
+            </>
           )}
         </>
       ) : (
@@ -2114,7 +2322,6 @@ function SharedExpensesModule({
 
 function calculateSharedTransfers(
   balances: Array<{ member: SharedGroupMember; balance: number }>,
-  fallbackRecipient: SharedGroupMember | null,
 ) {
   const debtors = balances
     .filter((item) => item.balance > 0.5)
@@ -2140,18 +2347,6 @@ function calculateSharedTransfers(
     creditor.remaining -= amount;
     if (debtor.remaining <= 0.5) debtorIndex += 1;
     if (creditor.remaining <= 0.5) creditorIndex += 1;
-  }
-  if (fallbackRecipient) {
-    for (; debtorIndex < debtors.length; debtorIndex += 1) {
-      const debtor = debtors[debtorIndex];
-      if (debtor.remaining > 0.5 && debtor.member.id !== fallbackRecipient.id) {
-        transfers.push({
-          from: debtor.member,
-          to: fallbackRecipient,
-          amount: Math.round(debtor.remaining),
-        });
-      }
-    }
   }
   return transfers;
 }
@@ -4492,9 +4687,10 @@ function SharedExpenseModal({ userId, members, onClose, onSave }: {
   userId: string;
   members: SharedGroupMember[];
   onClose: () => void;
-  onSave: (input: { expense: Pick<SharedExpense, "title" | "description" | "amount" | "occurred_on" | "split_method" | "metadata">; allocations: Array<{ member_id: string; allocation_value: number }> }) => Promise<void>;
+  onSave: (input: { expense: Pick<SharedExpense, "title" | "description" | "amount" | "occurred_on" | "split_method" | "metadata">; allocations: Array<{ member_id: string; allocation_value: number }>; initialPayment: Pick<SharedExpensePayment, "member_id" | "amount" | "paid_on" | "note"> | null }) => Promise<void>;
 }) {
-  const { draft, patchDraft, clearDraft, discardDraft } = useFormDraft(userId, "shared-expense", { title: "", description: "", amount: null as number | null, date: todayIso, method: "equal" as SharedSplitMethod, values: {} as Record<string, number | null> });
+  const defaultPayer = members.find((member) => member.role === "admin")?.id || members[0]?.id || "";
+  const { draft, patchDraft, clearDraft, discardDraft } = useFormDraft(userId, "shared-expense", { title: "", description: "", amount: null as number | null, date: todayIso, method: "equal" as SharedSplitMethod, values: {} as Record<string, number | null>, payerId: defaultPayer });
   const [receiptFile, setReceiptFile] = useState<File | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState("");
   useModalBehavior(onClose);
   async function submit(event: React.FormEvent) {
@@ -4517,7 +4713,29 @@ function SharedExpenseModal({ userId, members, onClose, onSave }: {
     }
     setBusy(true); setError("");
     try {
-      await onSave({ expense: { title: draft.title.trim(), description: draft.description.trim() || null, amount: draft.amount, occurred_on: draft.date, split_method: draft.method, metadata: receiptFile ? { receipt_name: receiptFile.name, receipt_pending: true } : {} }, allocations });
+      await onSave({
+        expense: {
+          title: draft.title.trim(),
+          description: draft.description.trim() || null,
+          amount: draft.amount,
+          occurred_on: draft.date,
+          split_method: draft.method,
+          metadata: {
+            ...(receiptFile ? { receipt_name: receiptFile.name, receipt_pending: true } : {}),
+            payer_member_id: draft.payerId || null,
+            payment_pending: !draft.payerId,
+          },
+        },
+        allocations,
+        initialPayment: draft.payerId
+          ? {
+              member_id: draft.payerId,
+              amount: draft.amount,
+              paid_on: draft.date,
+              note: "Pago inicial del gasto",
+            }
+          : null,
+      });
       clearDraft();
     } catch (reason) { setError(reason instanceof Error ? reason.message : "No pudimos crear el gasto."); }
     finally { setBusy(false); }
@@ -4527,6 +4745,7 @@ function SharedExpenseModal({ userId, members, onClose, onSave }: {
     <form className="transaction-form" onSubmit={submit}>
       <label>Concepto<input value={draft.title} onChange={(event) => patchDraft("title", event.target.value)} required /></label>
       <div className="form-grid"><label>Total<MoneyInput min={1} value={draft.amount} onValueChange={(value) => patchDraft("amount", value)} required /></label><label>Fecha<input type="date" value={draft.date} onChange={(event) => patchDraft("date", event.target.value)} required /></label></div>
+      <label>Quién pagó el gasto<span className="select-wrap"><select value={draft.payerId} onChange={(event) => patchDraft("payerId", event.target.value)}><option value="">Pendiente: nadie ha pagado</option>{members.map((member) => <option key={member.id} value={member.id}>{member.display_name}</option>)}</select><ChevronDown /></span><small>{draft.payerId ? "Registraremos el total como pagado por esta persona." : "El gasto quedará pendiente de pago al comercio."}</small></label>
       <label>Repartición<span className="select-wrap"><select value={draft.method} onChange={(event) => patchDraft("method", event.target.value as SharedSplitMethod)}><option value="equal">Partes iguales</option><option value="percentage">Porcentaje</option><option value="shares">Participaciones</option><option value="fixed">Valores fijos</option></select><ChevronDown /></span></label>
       {draft.method !== "equal" && <div className="allocation-grid">{members.map((member) => <label key={member.id}>{member.display_name}{draft.method === "fixed" ? <MoneyInput min={0} value={draft.values[member.id] ?? null} onValueChange={(value) => patchDraft("values", { ...draft.values, [member.id]: value })} /> : <input type="number" min="0" step="0.01" value={draft.values[member.id] ?? ""} onChange={(event) => patchDraft("values", { ...draft.values, [member.id]: Number(event.target.value) })} />}</label>)}</div>}
       <label>Descripción<textarea value={draft.description} onChange={(event) => patchDraft("description", event.target.value)} /></label>
