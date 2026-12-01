@@ -20,6 +20,13 @@ export type UserProfile = {
   display_name: string;
   role: "owner" | "member";
 };
+export type ManagedProfile = {
+  id: string;
+  email: string;
+  display_name: string;
+  role: "member";
+  created_at: string;
+};
 export type ExcelMapping = {
   date: string;
   type: string;

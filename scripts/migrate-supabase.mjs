@@ -79,6 +79,12 @@ run(
   "Supabase no pudo aplicar las migraciones.",
 );
 
+console.log("Desplegando funciones seguras del propietario...");
+run(
+  ["functions", "deploy", "--use-api", "--yes", "--agent", "no", "--output-format", "text"],
+  "Supabase no pudo desplegar las Edge Functions.",
+);
+
 console.log("Verificando el historial remoto...");
 run(
   ["migration", "list", "--remote", "--agent", "no", "--output-format", "text"],

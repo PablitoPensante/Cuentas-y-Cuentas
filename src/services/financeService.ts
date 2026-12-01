@@ -8,6 +8,7 @@ import type {
   FinancialContact,
   FinancialGoal,
   GoalEntry,
+  ManagedProfile,
   NewTransaction,
   SavingsAdjustment,
   SharedExpense,
@@ -150,6 +151,43 @@ export async function loadProfile(): Promise<UserProfile> {
     .single();
   if (error) throw error;
   return data as UserProfile;
+}
+
+export async function listManagedProfiles(): Promise<ManagedProfile[]> {
+  const { data, error } = await client()
+    .from("managed_profiles")
+    .select("created_at,profile:profiles!managed_profiles_profile_id_fkey(id,email,display_name,role,created_at)")
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+  return (data || [])
+    .map((item) => item.profile)
+    .filter(Boolean) as unknown as ManagedProfile[];
+}
+
+export async function createManagedProfile(input: {
+  displayName: string;
+  email: string;
+  password: string;
+}): Promise<ManagedProfile> {
+  const { data, error } = await client().functions.invoke(
+    "create-managed-profile",
+    { body: input },
+  );
+  if (error) {
+    let message = "No pudimos crear el perfil.";
+    const context = (error as { context?: Response }).context;
+    if (context) {
+      try {
+        const response = await context.clone().json();
+        if (typeof response?.error === "string") message = response.error;
+      } catch {
+        // The generic message remains when the Edge Function returns no JSON.
+      }
+    }
+    throw new Error(message);
+  }
+  if (!data?.profile) throw new Error(data?.error || "No pudimos crear el perfil.");
+  return data.profile as ManagedProfile;
 }
 
 export async function loadActiveExcelModel(): Promise<ExcelModel | null> {

@@ -45,6 +45,7 @@ import type {
   FinancialContact,
   GoalKind,
   GoalEntry,
+  ManagedProfile,
   NewTransaction,
   Transaction,
   TransactionReceipt,
@@ -67,6 +68,7 @@ import {
   addGoalEntry,
   createFinancialContact,
   createFinancialPlan,
+  createManagedProfile,
   createSharedExpense,
   createSharedExpenseGroup,
   createAccount,
@@ -78,6 +80,7 @@ import {
   loadProfile,
   loadSharedExpenseLedger,
   listFinancialContacts,
+  listManagedProfiles,
   listSharedExpenseGroups,
   listTransactionReceipts,
   saveExcelModel,
@@ -224,9 +227,7 @@ function Login({
 }) {
   const [email, setEmail] = useState(""),
     [password, setPassword] = useState(""),
-    [showPassword, setShowPassword] = useState(false),
-    [authMode, setAuthMode] = useState<"login" | "register">("login"),
-    [displayName, setDisplayName] = useState("");
+    [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState("");
   const passkeySupported =
@@ -236,25 +237,10 @@ function Login({
     if (!supabase) return;
     setBusy(true);
     setMessage("");
-    const { data, error } = authMode === "register"
-      ? await supabase.auth.signUp({
-          email,
-          password,
-          options: { data: { display_name: displayName.trim() || email.split("@")[0] } },
-        })
-      : await supabase.auth.signInWithPassword({ email, password });
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
     setBusy(false);
     if (error) {
-      setMessage(
-        authMode === "register"
-          ? "No pudimos crear la cuenta. Usa una contraseña segura de mínimo 6 caracteres o revisa si el correo ya existe."
-          : "No pudimos iniciar sesión. Revisa el correo y la contraseña.",
-      );
-      return;
-    }
-    if (authMode === "register" && !data.session) {
-      setMessage("Cuenta creada. Revisa tu correo para confirmar el acceso y luego inicia sesión.");
-      setAuthMode("login");
+      setMessage("No pudimos iniciar sesión. Revisa el correo y la contraseña.");
     }
   }
   async function signInWithPasskey() {
@@ -300,25 +286,13 @@ function Login({
           <div className="mobile-logo">
             <WalletCards size={24} /> Mis cuentas
           </div>
-          <p className="eyebrow">{authMode === "login" ? "BIENVENIDO" : "NUEVO PERFIL"}</p>
-          <h2>{authMode === "login" ? "Entra a tus cuentas" : "Crea tu espacio privado"}</h2>
+          <p className="eyebrow">BIENVENIDO</p>
+          <h2>Entra a tus cuentas</h2>
           <p className="muted">
-            Cada usuario tiene su propio espacio y no puede ver los datos de los
-            demás.
+            Cada usuario tiene su propio espacio. Los perfiles nuevos son
+            creados únicamente por el propietario.
           </p>
           <form onSubmit={submit}>
-            {authMode === "register" && (
-              <label>
-                Nombre
-                <input
-                  autoComplete="name"
-                  value={displayName}
-                  onChange={(event) => setDisplayName(event.target.value)}
-                  placeholder="Cómo quieres aparecer"
-                  required
-                />
-              </label>
-            )}
             <label>
               Correo
               <input
@@ -356,12 +330,10 @@ function Login({
               className="primary-button"
               disabled={busy || !supabaseConfigured}
             >
-              {busy
-                ? authMode === "login" ? "Entrando…" : "Creando…"
-                : authMode === "login" ? "Entrar" : "Crear cuenta"}
+              {busy ? "Entrando…" : "Entrar"}
             </button>
           </form>
-          {authMode === "login" && supabaseConfigured && passkeySupported && (
+          {supabaseConfigured && passkeySupported && (
             <button
               type="button"
               className="passkey-login-button"
@@ -369,20 +341,6 @@ function Login({
               disabled={busy}
             >
               <Fingerprint size={19} /> Ingresar con huella o clave del dispositivo
-            </button>
-          )}
-          {supabaseConfigured && (
-            <button
-              type="button"
-              className="auth-mode-button"
-              onClick={() => {
-                setAuthMode((current) => current === "login" ? "register" : "login");
-                setMessage("");
-              }}
-            >
-              {authMode === "login"
-                ? "¿No tienes perfil? Crear cuenta"
-                : "Ya tengo cuenta · Iniciar sesión"}
             </button>
           )}
           {!supabaseConfigured && (
@@ -2446,6 +2404,7 @@ function SettingsScreen({
           : "Sin solicitar";
   return (
     <div className="settings-layout">
+      {profile?.role === "owner" && !demoMode && <OwnerProfilesPanel />}
       <section className="card full-card settings-card security-settings-card">
         <p className="eyebrow">SEGURIDAD</p>
         <h3>Acceso con huella o passkey</h3>
@@ -2593,6 +2552,154 @@ function SettingsScreen({
         </div>
       </section>
     </div>
+  );
+}
+
+function OwnerProfilesPanel() {
+  const [profiles, setProfiles] = useState<ManagedProfile[]>([]);
+  const [displayName, setDisplayName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    void listManagedProfiles()
+      .then((items) => {
+        if (active) setProfiles(items);
+      })
+      .catch((reason) => {
+        if (active)
+          setError(readableAppError(reason, "No pudimos cargar los perfiles."));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const created = await createManagedProfile({ displayName, email, password });
+      setProfiles((current) => [created, ...current]);
+      setDisplayName("");
+      setEmail("");
+      setPassword("");
+      setMessage(`Perfil de ${created.display_name} creado correctamente.`);
+    } catch (reason) {
+      setError(readableAppError(reason, "No pudimos crear el perfil."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="card full-card settings-card owner-profiles-card">
+      <div className="owner-profiles-heading">
+        <div>
+          <p className="eyebrow">CONTROL DEL PROPIETARIO</p>
+          <h3>Crear perfiles de acceso</h3>
+          <p className="muted settings-intro">
+            Tú asignas el nombre, correo y contraseña inicial. Cada perfil tendrá
+            sus cuentas y movimientos completamente separados.
+          </p>
+        </div>
+        <UsersRound size={28} />
+      </div>
+      <form className="owner-profile-form" onSubmit={submit}>
+        <label>
+          Nombre
+          <input
+            value={displayName}
+            onChange={(event) => setDisplayName(event.target.value)}
+            autoComplete="off"
+            minLength={2}
+            maxLength={80}
+            placeholder="Nombre del usuario"
+            required
+          />
+        </label>
+        <label>
+          Correo
+          <input
+            type="email"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            autoComplete="off"
+            placeholder="usuario@correo.com"
+            required
+          />
+        </label>
+        <label>
+          Contraseña inicial
+          <span className="password-field">
+            <input
+              type={showPassword ? "text" : "password"}
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              autoComplete="new-password"
+              minLength={8}
+              placeholder="Mínimo 8 caracteres"
+              required
+            />
+            <button
+              type="button"
+              className="icon-button"
+              onClick={() => setShowPassword((current) => !current)}
+              aria-label={showPassword ? "Ocultar contraseña" : "Mostrar contraseña"}
+            >
+              {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+            </button>
+          </span>
+        </label>
+        <button
+          type="submit"
+          className="primary-button owner-profile-submit"
+          disabled={busy}
+        >
+          <Plus size={18} /> {busy ? "Creando…" : "Crear perfil"}
+        </button>
+      </form>
+      <small className="owner-password-hint">
+        La contraseña debe contener al menos una letra y un número. No se mostrará nuevamente.
+      </small>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      {message && <p className="security-inline-message" role="status">{message}</p>}
+      <div className="managed-profile-list">
+        <div className="managed-profile-list-title">
+          <b>Perfiles creados por ti</b>
+          <span>{profiles.length}</span>
+        </div>
+        {loading ? (
+          <p className="muted">Cargando perfiles…</p>
+        ) : profiles.length ? (
+          profiles.map((item) => (
+            <article key={item.id} className="managed-profile-item">
+              <span className="managed-profile-avatar">
+                {item.display_name.slice(0, 1).toLocaleUpperCase("es")}
+              </span>
+              <div>
+                <b>{item.display_name}</b>
+                <small>{item.email}</small>
+              </div>
+              <em>Usuario</em>
+            </article>
+          ))
+        ) : (
+          <p className="muted">Todavía no has creado perfiles adicionales.</p>
+        )}
+      </div>
+    </section>
   );
 }
 
