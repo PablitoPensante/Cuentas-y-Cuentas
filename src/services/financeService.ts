@@ -145,9 +145,11 @@ export async function ensureStarterData() {
 }
 
 export async function loadProfile(): Promise<UserProfile> {
+  const userId = await currentUserId();
   const { data, error } = await client()
     .from("profiles")
     .select("id,display_name,role")
+    .eq("id", userId)
     .single();
   if (error) throw error;
   return data as UserProfile;
