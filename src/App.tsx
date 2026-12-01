@@ -74,6 +74,7 @@ import {
   createAccount,
   createSignedReceiptUrl,
   deactivateAccount,
+  deleteManagedProfile,
   deleteSharedExpense,
   deleteSharedExpenseGroup,
   ensureStarterData,
@@ -2751,6 +2752,8 @@ function OwnerProfilesPanel() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState<ManagedProfile | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
@@ -2778,7 +2781,11 @@ function OwnerProfilesPanel() {
     setError("");
     setMessage("");
     try {
-      const created = await createManagedProfile({ displayName, email, password });
+      const { profile: created } = await createManagedProfile({
+        displayName,
+        email,
+        password,
+      });
       setProfiles((current) => [created, ...current]);
       setDisplayName("");
       setEmail("");
@@ -2788,6 +2795,23 @@ function OwnerProfilesPanel() {
       setError(readableAppError(reason, "No pudimos crear el perfil."));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function removeProfile() {
+    if (!confirmDelete) return;
+    setDeleteBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      await deleteManagedProfile(confirmDelete.id);
+      setProfiles((current) => current.filter((item) => item.id !== confirmDelete.id));
+      setMessage(`Perfil de ${confirmDelete.display_name} eliminado correctamente.`);
+      setConfirmDelete(null);
+    } catch (reason) {
+      setError(readableAppError(reason, "No pudimos eliminar el perfil."));
+    } finally {
+      setDeleteBusy(false);
     }
   }
 
@@ -2880,13 +2904,39 @@ function OwnerProfilesPanel() {
                 <b>{item.display_name}</b>
                 <small>{item.email}</small>
               </div>
-              <em>Usuario</em>
+              <button
+                type="button"
+                className="managed-profile-delete"
+                onClick={() => setConfirmDelete(item)}
+                aria-label={`Eliminar perfil de ${item.display_name}`}
+                title="Eliminar perfil"
+              >
+                <Trash2 size={17} />
+              </button>
             </article>
           ))
         ) : (
           <p className="muted">Todavía no has creado perfiles adicionales.</p>
         )}
       </div>
+      {confirmDelete && (
+        <div className="managed-profile-confirm" role="alertdialog" aria-modal="true" aria-labelledby="delete-profile-title">
+          <div>
+            <b id="delete-profile-title">¿Eliminar a {confirmDelete.display_name}?</b>
+            <span>
+              Se borrará su acceso y su información financiera. Esta acción no se puede deshacer.
+            </span>
+          </div>
+          <div className="managed-profile-confirm-actions">
+            <button type="button" onClick={() => setConfirmDelete(null)} disabled={deleteBusy}>
+              Cancelar
+            </button>
+            <button type="button" className="danger" onClick={() => void removeProfile()} disabled={deleteBusy}>
+              {deleteBusy ? "Eliminando…" : "Sí, eliminar perfil"}
+            </button>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

@@ -170,7 +170,7 @@ export async function createManagedProfile(input: {
   displayName: string;
   email: string;
   password: string;
-}): Promise<ManagedProfile> {
+}): Promise<{ profile: ManagedProfile; contact: FinancialContact }> {
   const { data, error } = await client().functions.invoke(
     "create-managed-profile",
     { body: input },
@@ -188,8 +188,34 @@ export async function createManagedProfile(input: {
     }
     throw new Error(message);
   }
-  if (!data?.profile) throw new Error(data?.error || "No pudimos crear el perfil.");
-  return data.profile as ManagedProfile;
+  if (!data?.profile || !data?.contact)
+    throw new Error(data?.error || "No pudimos crear el perfil.");
+  return {
+    profile: data.profile as ManagedProfile,
+    contact: data.contact as FinancialContact,
+  };
+}
+
+export async function deleteManagedProfile(profileId: string): Promise<void> {
+  const { data, error } = await client().functions.invoke(
+    "delete-managed-profile",
+    { body: { profileId } },
+  );
+  if (error) {
+    let message = "No pudimos eliminar el perfil.";
+    const context = (error as { context?: Response }).context;
+    if (context) {
+      try {
+        const response = await context.clone().json();
+        if (typeof response?.error === "string") message = response.error;
+      } catch {
+        // The generic message remains when the Edge Function returns no JSON.
+      }
+    }
+    throw new Error(message);
+  }
+  if (data?.deletedProfileId !== profileId)
+    throw new Error(data?.error || "No pudimos confirmar la eliminación del perfil.");
 }
 
 export async function loadActiveExcelModel(): Promise<ExcelModel | null> {

@@ -1057,6 +1057,9 @@ select:focus {
   display: grid;
   gap: 18px;
 }
+.settings-layout > .full-card {
+  min-height: 0;
+}
 .settings-intro {
   max-width: 650px;
   margin: 8px 0 22px;
@@ -2009,6 +2012,56 @@ select {
   font-size: 12px;
   font-style: normal;
 }
+.managed-profile-delete {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border: 1px solid #55303a;
+  border-radius: 11px;
+  background: #25171d;
+  color: #ff7b87;
+}
+.managed-profile-delete:hover {
+  border-color: #a94c5e;
+  background: #351a22;
+}
+.managed-profile-confirm {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  margin-top: 14px;
+  padding: 16px;
+  border: 1px solid #673642;
+  border-radius: 14px;
+  background: #25171d;
+}
+.managed-profile-confirm > div:first-child {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+}
+.managed-profile-confirm span {
+  color: #c79da3;
+  font-size: 13px;
+}
+.managed-profile-confirm-actions {
+  display: flex;
+  gap: 8px;
+}
+.managed-profile-confirm-actions button {
+  padding: 10px 12px;
+  border: 1px solid #47505b;
+  border-radius: 10px;
+  background: #151d26;
+  color: #dce4e0;
+  font-weight: 800;
+}
+.managed-profile-confirm-actions button.danger {
+  border-color: #8c4050;
+  background: #441f29;
+  color: #ff9aa5;
+}
 @media (max-width: 980px) {
   .owner-profile-form {
     grid-template-columns: 1fr 1fr;
@@ -2020,6 +2073,11 @@ select {
   }
   .owner-profile-submit {
     width: 100%;
+  }
+  .managed-profile-confirm,
+  .managed-profile-confirm-actions {
+    align-items: stretch;
+    flex-direction: column;
   }
 }
 .expense-summary-total {

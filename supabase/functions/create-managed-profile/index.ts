@@ -81,10 +81,25 @@ Deno.serve(async (request) => {
     return json({ error: "No pudimos vincular el perfil al propietario." }, 500);
   }
 
+  const { data: contact, error: contactError } = await admin
+    .from("financial_contacts")
+    .insert({
+      owner_user_id: authData.user.id,
+      linked_profile_id: created.user.id,
+      name: displayName,
+      email,
+    })
+    .select("id,linked_profile_id,name,email,created_at,updated_at")
+    .single();
+  if (contactError) {
+    await admin.auth.admin.deleteUser(created.user.id);
+    return json({ error: "No pudimos conectar el perfil contigo." }, 500);
+  }
+
   const { data: profile } = await admin
     .from("profiles")
     .select("id,email,display_name,role,created_at")
     .eq("id", created.user.id)
     .single();
-  return json({ profile }, 201);
+  return json({ profile, contact }, 201);
 });
