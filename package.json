@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "db:migrate": "node scripts/migrate-supabase.mjs"
+    "db:migrate": "node scripts/migrate-supabase.mjs",
+    "db:push": "node scripts/migrate-supabase.mjs --solo-db"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.2",

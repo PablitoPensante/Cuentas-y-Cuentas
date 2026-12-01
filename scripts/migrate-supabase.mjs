@@ -2,9 +2,15 @@ import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-const envPath = new URL("../.env.local", import.meta.url);
-if (!fs.existsSync(envPath))
-  throw new Error("No existe .env.local con VITE_SUPABASE_URL.");
+// --solo-db applies pending migrations only, without touching Auth config,
+// passkeys or Edge Functions.
+const onlyDatabase = process.argv.includes("--solo-db");
+
+const envPath = [".env.local", ".env"]
+  .map((name) => new URL(`../${name}`, import.meta.url))
+  .find((url) => fs.existsSync(url));
+if (!envPath)
+  throw new Error("No existe .env.local ni .env con VITE_SUPABASE_URL.");
 
 const env = Object.fromEntries(
   fs.readFileSync(envPath, "utf8")
@@ -20,7 +26,7 @@ const env = Object.fromEntries(
 );
 
 const projectUrl = env.VITE_SUPABASE_URL;
-if (!projectUrl) throw new Error("Falta VITE_SUPABASE_URL en .env.local.");
+if (!projectUrl) throw new Error("Falta VITE_SUPABASE_URL en el archivo .env.");
 const projectRef = new URL(projectUrl).hostname.split(".")[0];
 if (!/^[a-z]{20}$/.test(projectRef))
   throw new Error("No se pudo obtener un project ref válido de Supabase.");
@@ -66,12 +72,14 @@ run(
   "No se pudo enlazar el proyecto. Ejecuta primero: npx supabase login",
 );
 
-console.log("Sincronizando configuración de Auth y seguridad...");
-run(
-  ["config", "push", "--yes", "--agent", "no", "--output-format", "text"],
-  "Supabase no pudo aplicar la configuración de Auth.",
-);
-configurePasskeys();
+if (!onlyDatabase) {
+  console.log("Sincronizando configuración de Auth y seguridad...");
+  run(
+    ["config", "push", "--yes", "--agent", "no", "--output-format", "text"],
+    "Supabase no pudo aplicar la configuración de Auth.",
+  );
+  configurePasskeys();
+}
 
 console.log("Aplicando todas las migraciones pendientes...");
 run(
@@ -79,11 +87,13 @@ run(
   "Supabase no pudo aplicar las migraciones.",
 );
 
-console.log("Desplegando funciones seguras del propietario...");
-run(
-  ["functions", "deploy", "--use-api", "--yes", "--agent", "no", "--output-format", "text"],
-  "Supabase no pudo desplegar las Edge Functions.",
-);
+if (!onlyDatabase) {
+  console.log("Desplegando funciones seguras del propietario...");
+  run(
+    ["functions", "deploy", "--use-api", "--yes", "--agent", "no", "--output-format", "text"],
+    "Supabase no pudo desplegar las Edge Functions.",
+  );
+}
 
 console.log("Verificando el historial remoto...");
 run(
