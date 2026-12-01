@@ -12,6 +12,8 @@ dist
 dist-ssr
 *.local
 supabase/.temp/
+graphify-out/cache/
+graphify-out/.graphify_root
 
 # Environment variables
 .env

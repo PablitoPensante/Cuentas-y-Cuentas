@@ -1,0 +1,269 @@
+{
+  ".github/workflows/deploy-pages.yml": {
+    "mtime": 1796085231.2205634,
+    "seen": 1796092335.583816,
+    "ast_hash": "caa005fde9adf8748c01d04bc627f0a5",
+    "semantic_hash": "caa005fde9adf8748c01d04bc627f0a5"
+  },
+  ".oxlintrc.json": {
+    "mtime": 1796085231.2215834,
+    "seen": 1796092335.584182,
+    "ast_hash": "1f0703525c59e961c2b7f20e78aa1cd4",
+    "semantic_hash": "1f0703525c59e961c2b7f20e78aa1cd4"
+  },
+  "package.json": {
+    "mtime": 1796091800.9771888,
+    "seen": 1796092335.5844538,
+    "ast_hash": "cfa27516e7079d5176eb90de3f5dc482",
+    "semantic_hash": "cfa27516e7079d5176eb90de3f5dc482"
+  },
+  "scripts/configure-lan-firewall.ps1": {
+    "mtime": 1796085231.2292666,
+    "seen": 1796092335.5847247,
+    "ast_hash": "1a4811215e9a3588479028a32eb3d678",
+    "semantic_hash": "1a4811215e9a3588479028a32eb3d678"
+  },
+  "scripts/configure-passkeys.ps1": {
+    "mtime": 1796085231.2292666,
+    "seen": 1796092335.5849874,
+    "ast_hash": "30674c5c6eb2440c0c35c56e4fa93a23",
+    "semantic_hash": "30674c5c6eb2440c0c35c56e4fa93a23"
+  },
+  "scripts/create-users.mjs": {
+    "mtime": 1796085231.230261,
+    "seen": 1796092335.5852582,
+    "ast_hash": "80dc41538bfd80441c290a94e3ae430b",
+    "semantic_hash": "80dc41538bfd80441c290a94e3ae430b"
+  },
+  "scripts/migrate-supabase.mjs": {
+    "mtime": 1796091800.9771888,
+    "seen": 1796092335.585533,
+    "ast_hash": "dd924dabf6fe26e26c0f8e7b158961b2",
+    "semantic_hash": "dd924dabf6fe26e26c0f8e7b158961b2"
+  },
+  "src/App.css": {
+    "mtime": 1796091800.9781897,
+    "seen": 1796092335.585808,
+    "ast_hash": "435825b405f1011f2f988ca17d751432",
+    "semantic_hash": "435825b405f1011f2f988ca17d751432",
+    "ast_empty": true
+  },
+  "src/App.tsx": {
+    "mtime": 1796091800.9794366,
+    "seen": 1796092335.5858119,
+    "ast_hash": "b7924df2b1ab350f76cf34a0d3463560",
+    "semantic_hash": "b7924df2b1ab350f76cf34a0d3463560"
+  },
+  "src/components/MoneyInput.tsx": {
+    "mtime": 1796085231.2347836,
+    "seen": 1796092335.5860662,
+    "ast_hash": "24e14f6097d5427e4ffd02850208cb13",
+    "semantic_hash": "24e14f6097d5427e4ffd02850208cb13"
+  },
+  "src/components/PwaUpdatePrompt.css": {
+    "mtime": 1796085231.2347836,
+    "seen": 1796092335.5863156,
+    "ast_hash": "deea64477a088fbc8d311c1c56c56f1d",
+    "semantic_hash": "deea64477a088fbc8d311c1c56c56f1d",
+    "ast_empty": true
+  },
+  "src/components/PwaUpdatePrompt.tsx": {
+    "mtime": 1796085231.2347836,
+    "seen": 1796092335.58632,
+    "ast_hash": "4a281e4feb10c15d01504482fa6bc17c",
+    "semantic_hash": "4a281e4feb10c15d01504482fa6bc17c"
+  },
+  "src/data/demo.ts": {
+    "mtime": 1796085231.2358649,
+    "seen": 1796092335.5865855,
+    "ast_hash": "62b0b36905a5af1177e3f2921b02add0",
+    "semantic_hash": "62b0b36905a5af1177e3f2921b02add0"
+  },
+  "src/hooks/useDailyReminder.ts": {
+    "mtime": 1796085231.2358649,
+    "seen": 1796092335.5868526,
+    "ast_hash": "02c5663124c6f1669fd8f68e4c54af34",
+    "semantic_hash": "02c5663124c6f1669fd8f68e4c54af34"
+  },
+  "src/hooks/useFormDraft.ts": {
+    "mtime": 1796085231.2368548,
+    "seen": 1796092335.587099,
+    "ast_hash": "43a3654c82caf08ce7d74a2fa1943754",
+    "semantic_hash": "43a3654c82caf08ce7d74a2fa1943754"
+  },
+  "src/index.css": {
+    "mtime": 1796085231.2368548,
+    "seen": 1796092335.587342,
+    "ast_hash": "cc48d2ad8dc6378bdf971c2be527373c",
+    "semantic_hash": "cc48d2ad8dc6378bdf971c2be527373c",
+    "ast_empty": true
+  },
+  "src/lib/excel.ts": {
+    "mtime": 1796085231.2384484,
+    "seen": 1796092335.5873454,
+    "ast_hash": "168446def45ed050ab65fa47022d5cdc",
+    "semantic_hash": "168446def45ed050ab65fa47022d5cdc"
+  },
+  "src/lib/money.ts": {
+    "mtime": 1796085231.2384484,
+    "seen": 1796092335.5875921,
+    "ast_hash": "eca2ed8c5b1f4273a2a3aaa0c42e4f3d",
+    "semantic_hash": "eca2ed8c5b1f4273a2a3aaa0c42e4f3d"
+  },
+  "src/lib/receiptRecognition.ts": {
+    "mtime": 1796085231.2395554,
+    "seen": 1796092335.5878563,
+    "ast_hash": "7dea29a04693893219f3e272a552e19d",
+    "semantic_hash": "7dea29a04693893219f3e272a552e19d"
+  },
+  "src/lib/supabase.ts": {
+    "mtime": 1796085231.2395554,
+    "seen": 1796092335.5881104,
+    "ast_hash": "31c6cfa3884c0fbe6b5e86f3e4f5f77b",
+    "semantic_hash": "31c6cfa3884c0fbe6b5e86f3e4f5f77b"
+  },
+  "src/main.tsx": {
+    "mtime": 1796085231.2395554,
+    "seen": 1796092335.5883594,
+    "ast_hash": "a2d1962006dc14345da240542463bce7",
+    "semantic_hash": "a2d1962006dc14345da240542463bce7"
+  },
+  "src/pwa/updateCoordinator.ts": {
+    "mtime": 1796085231.240528,
+    "seen": 1796092335.5886068,
+    "ast_hash": "533e9cd3c6ca4c3e59413aae37faf35d",
+    "semantic_hash": "533e9cd3c6ca4c3e59413aae37faf35d"
+  },
+  "src/pwa/usePwaUpdate.ts": {
+    "mtime": 1796085231.240528,
+    "seen": 1796092335.5888748,
+    "ast_hash": "8e989ee9ef29127c585bdba9cab3dc2b",
+    "semantic_hash": "8e989ee9ef29127c585bdba9cab3dc2b"
+  },
+  "src/services/financeService.ts": {
+    "mtime": 1796091800.9804466,
+    "seen": 1796092335.589113,
+    "ast_hash": "03d9b7df5f938fad30b0da9521b3d65c",
+    "semantic_hash": "03d9b7df5f938fad30b0da9521b3d65c"
+  },
+  "src/types/finance.ts": {
+    "mtime": 1796091800.9804466,
+    "seen": 1796092335.589354,
+    "ast_hash": "514343b0af85671771ad2500d2894224",
+    "semantic_hash": "514343b0af85671771ad2500d2894224"
+  },
+  "src/types/receiptRecognition.ts": {
+    "mtime": 1796085231.2424617,
+    "seen": 1796092335.5895958,
+    "ast_hash": "fbafb138bc853f1a2348f78bcf2e396b",
+    "semantic_hash": "fbafb138bc853f1a2348f78bcf2e396b"
+  },
+  "src/vite-env.d.ts": {
+    "mtime": 1796085231.2424617,
+    "seen": 1796092335.5898392,
+    "ast_hash": "947f5d79d500f3ecd6af3b6d90906737",
+    "semantic_hash": "947f5d79d500f3ecd6af3b6d90906737"
+  },
+  "supabase/functions/create-managed-profile/index.ts": {
+    "mtime": 1796089692.74948,
+    "seen": 1796092335.5900853,
+    "ast_hash": "7125338b006d8fe9d9fec7f7be8a2769",
+    "semantic_hash": "7125338b006d8fe9d9fec7f7be8a2769"
+  },
+  "supabase/functions/delete-managed-profile/index.ts": {
+    "mtime": 1796089692.756559,
+    "seen": 1796092335.5903592,
+    "ast_hash": "3914a1ec305115491ca92ba224b27da5",
+    "semantic_hash": "3914a1ec305115491ca92ba224b27da5"
+  },
+  "tsconfig.app.json": {
+    "mtime": 1796085231.2455797,
+    "seen": 1796092335.5906017,
+    "ast_hash": "e4f83bdfdf660f5e5364945e14291d70",
+    "semantic_hash": "e4f83bdfdf660f5e5364945e14291d70"
+  },
+  "tsconfig.json": {
+    "mtime": 1796085231.2455797,
+    "seen": 1796092335.590855,
+    "ast_hash": "852c3a5df14a4b43ac28e9554ebedf4a",
+    "semantic_hash": "852c3a5df14a4b43ac28e9554ebedf4a"
+  },
+  "tsconfig.node.json": {
+    "mtime": 1796085231.2455797,
+    "seen": 1796092335.59109,
+    "ast_hash": "74cde0261ad0a13045ca0a05ab1542ae",
+    "semantic_hash": "74cde0261ad0a13045ca0a05ab1542ae"
+  },
+  "vite.config.ts": {
+    "mtime": 1796085231.246472,
+    "seen": 1796092335.591342,
+    "ast_hash": "d6b8bac197267eabf9f120bea23380e4",
+    "semantic_hash": "d6b8bac197267eabf9f120bea23380e4"
+  },
+  "package-lock.json": {
+    "mtime": 1796089698.9525583,
+    "seen": 1796092335.591591,
+    "ast_hash": "1b2ab188efcd8e5d1ffbb975c692514a",
+    "semantic_hash": "1b2ab188efcd8e5d1ffbb975c692514a"
+  },
+  "supabase/migrations/20261129000000_pending_savings_and_receipts.sql": {
+    "mtime": 1796085231.2435205,
+    "seen": 1796092350.3730264,
+    "ast_hash": "8521c336a388e71e54fa916bb10be11d",
+    "semantic_hash": "8521c336a388e71e54fa916bb10be11d"
+  },
+  "supabase/migrations/20261129010000_financial_plans_and_shared_expenses.sql": {
+    "mtime": 1796085231.2445464,
+    "seen": 1796092350.3730278,
+    "ast_hash": "3d0d98a1dae5f9e0de6bd704deb51181",
+    "semantic_hash": "3d0d98a1dae5f9e0de6bd704deb51181"
+  },
+  "supabase/migrations/20261130000000_capital_account_and_transfers.sql": {
+    "mtime": 1796085231.2445464,
+    "seen": 1796092350.3730292,
+    "ast_hash": "35acaa2026c17633fd3256ba58014502",
+    "semantic_hash": "35acaa2026c17633fd3256ba58014502"
+  },
+  "supabase/migrations/20261130010000_owner_managed_profiles.sql": {
+    "mtime": 1796089463.0489469,
+    "seen": 1796092350.37303,
+    "ast_hash": "0e3c27211d669d378cdbe34be9a934a2",
+    "semantic_hash": "0e3c27211d669d378cdbe34be9a934a2"
+  },
+  "supabase/migrations/20261130020000_backfill_owner_profiles.sql": {
+    "mtime": 1796089463.0580354,
+    "seen": 1796092350.373031,
+    "ast_hash": "bba47da0476daad538bfb65a5ffe5244",
+    "semantic_hash": "bba47da0476daad538bfb65a5ffe5244"
+  },
+  "supabase/migrations/20261130030000_delete_shared_expense_group.sql": {
+    "mtime": 1796089463.0657392,
+    "seen": 1796092350.3730316,
+    "ast_hash": "9e75e14fd18fd9d2f4ff29f366cc4b6b",
+    "semantic_hash": "9e75e14fd18fd9d2f4ff29f366cc4b6b"
+  },
+  "supabase/migrations/20261130040000_fix_delete_shared_expense_group.sql": {
+    "mtime": 1796089463.0754545,
+    "seen": 1796092350.3730328,
+    "ast_hash": "a5b8df7326b403c8952fa3883955fa21",
+    "semantic_hash": "a5b8df7326b403c8952fa3883955fa21"
+  },
+  "supabase/migrations/20261130050000_link_managed_profiles_as_contacts.sql": {
+    "mtime": 1796089692.762158,
+    "seen": 1796092350.3730335,
+    "ast_hash": "e48a4632a333cbcfabf6566de70421d9",
+    "semantic_hash": "e48a4632a333cbcfabf6566de70421d9"
+  },
+  "supabase/migrations/20261130060000_editable_own_profile.sql": {
+    "mtime": 1796091394.7897997,
+    "seen": 1796092350.3730345,
+    "ast_hash": "ced1d210127d69aa52f261d31697d873",
+    "semantic_hash": "ced1d210127d69aa52f261d31697d873"
+  },
+  "supabase/schema.sql": {
+    "mtime": 1796085231.2455797,
+    "seen": 1796092350.3730364,
+    "ast_hash": "e4129e131079c5801a94f623c6931dba",
+    "semantic_hash": "e4129e131079c5801a94f623c6931dba"
+  }
+}
