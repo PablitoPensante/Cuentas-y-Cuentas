@@ -1210,13 +1210,6 @@ function App() {
             label="Ajustes"
           />
         </nav>
-        <div className="sidebar-active-profile">
-          <span>{profileInitials}</span>
-          <div>
-            <b>{activeProfileName}</b>
-            <small>{activeProfileEmail}</small>
-          </div>
-        </div>
         <button className="signout-button" onClick={signOut}>
           <LogOut size={18} /> Salir
         </button>

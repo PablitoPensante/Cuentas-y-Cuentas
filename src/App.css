@@ -2931,41 +2931,6 @@ select {
   cursor: pointer;
   font-weight: 800;
 }
-.sidebar-active-profile {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: auto;
-  padding: 11px;
-  border: 1px solid #202b38;
-  border-radius: 16px;
-  background: #0e151e;
-}
-.sidebar-active-profile > span {
-  width: 34px;
-  height: 34px;
-  display: grid;
-  place-items: center;
-  flex: 0 0 auto;
-  border-radius: 12px;
-  color: #062d1f;
-  background: #3ce28b;
-  font-weight: 900;
-}
-.sidebar-active-profile div {
-  display: grid;
-  min-width: 0;
-}
-.sidebar-active-profile b,
-.sidebar-active-profile small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.sidebar-active-profile small {
-  color: #74818b;
-  font-size: 10px;
-}
 .security-note {
   display: flex;
   align-items: center;
