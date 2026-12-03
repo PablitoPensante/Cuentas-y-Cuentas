@@ -123,6 +123,7 @@ import type { ReceiptRecognitionProposal } from "./types/receiptRecognition";
 type Screen =
   | "inicio"
   | "movimientos"
+  | "analiticas"
   | "cuentas"
   | "compartidos"
   | "excel"
@@ -734,19 +735,24 @@ function App() {
     };
   }, [authUserId, demoMode, transactions]);
   const totals = useMemo(() => {
-    const income = transactions
-      .filter((item) => item.kind === "income" && !item.is_transfer)
+    const currentMonth = todayIso.slice(0, 7);
+    const realTransactions = transactions.filter((item) => !item.is_transfer);
+    const income = realTransactions
+      .filter((item) => item.kind === "income" && item.occurred_on.startsWith(currentMonth))
       .reduce((sum, item) => sum + item.amount, 0);
-    const expense = transactions
-      .filter((item) => item.kind === "expense" && !item.is_transfer)
+    const expense = realTransactions
+      .filter((item) => item.kind === "expense" && item.occurred_on.startsWith(currentMonth))
       .reduce((sum, item) => sum + item.amount, 0);
+    const historicalNet = realTransactions.reduce(
+      (sum, item) => sum + (item.kind === "income" ? item.amount : -item.amount),
+      0,
+    );
     return {
       income,
       expense,
       balance:
         accounts.reduce((sum, item) => sum + item.opening_balance, 0) +
-        income -
-        expense,
+        historicalNet,
     };
   }, [accounts, transactions]);
   const filteredTransactions = useMemo(() => {
@@ -1449,6 +1455,8 @@ function App() {
   const title =
     screen === "inicio"
       ? `Hola, ${profile?.display_name || authEmail?.split("@")[0] || "bienvenido"}`
+      : screen === "analiticas"
+        ? "Analíticas"
       : screen[0].toUpperCase() + screen.slice(1);
   const activeProfileName =
     profile?.display_name || authEmail?.split("@")[0] || "Usuario";
@@ -1481,6 +1489,12 @@ function App() {
             onClick={() => setScreen("movimientos")}
             icon={<ArrowDownLeft />}
             label="Movimientos"
+          />
+          <NavButton
+            active={screen === "analiticas"}
+            onClick={() => setScreen("analiticas")}
+            icon={<ChartPie />}
+            label="Analíticas"
           />
           <NavButton
             active={screen === "cuentas"}
@@ -1646,10 +1660,12 @@ function App() {
             query={query}
             onQuery={setQuery}
             onAdd={() => setTransactionModal({})}
-            onTransfer={() => setCapitalTransferModal("general")}
             onEditTransaction={(transaction) => setTransactionModal({ edit: transaction })}
             onDeleteTransaction={removeTransaction}
           />
+        )}
+        {screen === "analiticas" && (
+          <Analytics transactions={transactions} categories={categories} />
         )}
         {screen === "cuentas" && (
           <Accounts
@@ -1661,6 +1677,7 @@ function App() {
             onRemove={removeAccount}
             onMove={moveAccount}
             onTransfer={setCapitalTransferModal}
+            onGeneralTransfer={() => setCapitalTransferModal("general")}
             onTransaction={(account, kind) =>
               setTransactionModal({
                 accountId: account.id,
@@ -1777,6 +1794,10 @@ function App() {
               <button onClick={() => { setScreen("compartidos"); setMobileMenuOpen(false); }}>
                 <UsersRound />
                 <span><b>Gastos compartidos</b><small>Grupos, divisiones y pagos</small></span>
+              </button>
+              <button onClick={() => { setScreen("analiticas"); setMobileMenuOpen(false); }}>
+                <ChartPie />
+                <span><b>Analíticas</b><small>Tendencias mensuales e histórico</small></span>
               </button>
               <button onClick={() => { setScreen("excel"); setMobileMenuOpen(false); }}>
                 <FileSpreadsheet />
@@ -2160,14 +2181,14 @@ function Dashboard({
             <span className="stat-icon income">
               <ArrowUpRight />
             </span>
-            <span>Entró</span>
+            <span>Entró este mes</span>
             <b>{money.format(totals.income)}</b>
           </div>
           <div>
             <span className="stat-icon expense">
               <ArrowDownLeft />
             </span>
-            <span>Salió</span>
+            <span>Salió este mes</span>
             <b>{money.format(totals.expense)}</b>
           </div>
         </div>
@@ -2758,6 +2779,118 @@ function splitMethodLabel(method: SharedSplitMethod) {
   return { equal: "Partes iguales", percentage: "Porcentaje", shares: "Participaciones", fixed: "Valores fijos" }[method];
 }
 
+function Analytics({ transactions, categories }: { transactions: Transaction[]; categories: Category[] }) {
+  const [period, setPeriod] = useState<"weekly" | "monthly" | "yearly" | "custom">("monthly");
+  const monthStart = `${todayIso.slice(0, 7)}-01`;
+  const [customFrom, setCustomFrom] = useState(monthStart);
+  const [customTo, setCustomTo] = useState(todayIso);
+  const iso = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  const addDays = (date: Date, days: number) => { const next = new Date(date); next.setDate(next.getDate() + days); return next; };
+  const buckets = useMemo(() => {
+    const now = new Date(`${todayIso}T12:00:00`);
+    const monthFormatter = new Intl.DateTimeFormat("es-CO", { month: "short", year: "2-digit" });
+    if (period === "weekly") {
+      const currentMonday = addDays(now, -((now.getDay() + 6) % 7));
+      return Array.from({ length: 8 }, (_, index) => {
+        const start = addDays(currentMonday, (index - 7) * 7), end = addDays(start, 6);
+        return { key: iso(start), label: `${start.getDate()}–${end.getDate()} ${monthFormatter.format(end).split(" ")[0]}`, start: iso(start), end: iso(end) };
+      });
+    }
+    if (period === "yearly") {
+      return Array.from({ length: 5 }, (_, index) => {
+        const year = now.getFullYear() - 4 + index;
+        return { key: String(year), label: String(year), start: `${year}-01-01`, end: `${year}-12-31` };
+      });
+    }
+    if (period === "custom") {
+      const start = new Date(`${customFrom || monthStart}T12:00:00`), end = new Date(`${customTo || todayIso}T12:00:00`);
+      const days = Math.max(0, Math.round((end.getTime() - start.getTime()) / 86400000));
+      if (days <= 31) return Array.from({ length: days + 1 }, (_, index) => { const date = addDays(start, index); return { key: iso(date), label: `${date.getDate()}/${date.getMonth() + 1}`, start: iso(date), end: iso(date) }; });
+      if (days <= 180) {
+        const result = []; let cursor = start; let index = 1;
+        while (cursor <= end) { const bucketEnd = addDays(cursor, 6) > end ? end : addDays(cursor, 6); result.push({ key: iso(cursor), label: `Sem. ${index++}`, start: iso(cursor), end: iso(bucketEnd) }); cursor = addDays(bucketEnd, 1); }
+        return result;
+      }
+      const result = []; const cursor = new Date(start.getFullYear(), start.getMonth(), 1, 12);
+      while (cursor <= end) { const bucketEnd = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 0, 12); result.push({ key: iso(cursor), label: monthFormatter.format(cursor).replace(" de ", " "), start: iso(cursor) < customFrom ? customFrom : iso(cursor), end: iso(bucketEnd) > customTo ? customTo : iso(bucketEnd) }); cursor.setMonth(cursor.getMonth() + 1); }
+      return result;
+    }
+    return Array.from({ length: 12 }, (_, index) => {
+      const date = new Date(now.getFullYear(), now.getMonth() - 11 + index, 1, 12);
+      const end = new Date(date.getFullYear(), date.getMonth() + 1, 0, 12);
+      return { key: iso(date), label: monthFormatter.format(date).replace(" de ", " "), start: iso(date), end: iso(end) };
+    });
+  }, [period, customFrom, customTo, monthStart]);
+  const realTransactions = transactions.filter((item) => !item.is_transfer);
+  const expenseCategories = categories.filter((item) => item.kind === "expense");
+  const categoryTotals = expenseCategories
+    .map((category) => ({ category, total: realTransactions.filter((item) => item.kind === "expense" && item.category_id === category.id).reduce((sum, item) => sum + item.amount, 0) }))
+    .sort((left, right) => right.total - left.total);
+  const featured = categoryTotals.slice(0, 4).map((item) => item.category);
+  const rows = buckets.map((bucket) => {
+    const bucketItems = realTransactions.filter((item) => item.occurred_on >= bucket.start && item.occurred_on <= bucket.end);
+    const income = bucketItems.filter((item) => item.kind === "income").reduce((sum, item) => sum + item.amount, 0);
+    const expenseItems = bucketItems.filter((item) => item.kind === "expense");
+    const segments = featured.map((category) => ({
+      id: category.id,
+      name: category.name,
+      color: category.color,
+      amount: expenseItems.filter((item) => item.category_id === category.id).reduce((sum, item) => sum + item.amount, 0),
+    }));
+    const featuredIds = new Set(featured.map((item) => item.id));
+    const other = expenseItems.filter((item) => !item.category_id || !featuredIds.has(item.category_id)).reduce((sum, item) => sum + item.amount, 0);
+    if (other > 0) segments.push({ id: "other", name: "Otros", color: "#7d8ba1", amount: other });
+    const expense = expenseItems.reduce((sum, item) => sum + item.amount, 0);
+    return { ...bucket, income, expense, net: income - expense, segments };
+  });
+  const maxValue = Math.max(...rows.flatMap((row) => [row.income, row.expense]), 1);
+  const points = rows.map((row, index) => {
+    const x = rows.length === 1 ? 50 : (index / (rows.length - 1)) * 100;
+    const y = 92 - (row.income / maxValue) * 76;
+    return `${x},${y}`;
+  }).join(" ");
+  return <section className="analytics-page">
+    <div className="card analytics-hero">
+      <div><p className="eyebrow">ANÁLISIS FINANCIERO</p><h3>Tendencias configurables</h3><p className="muted">Los traslados internos no se consideran ingresos ni gastos.</p></div>
+      <div className="analytics-period" aria-label="Periodo de análisis">
+        <button className={period === "weekly" ? "active" : ""} onClick={() => setPeriod("weekly")}>Semanal</button>
+        <button className={period === "monthly" ? "active" : ""} onClick={() => setPeriod("monthly")}>Mensual</button>
+        <button className={period === "yearly" ? "active" : ""} onClick={() => setPeriod("yearly")}>Anual</button>
+        <button className={period === "custom" ? "active" : ""} onClick={() => setPeriod("custom")}>Personalizado</button>
+      </div>
+    </div>
+    {period === "custom" && <section className="card analytics-custom-range"><label>Desde<input type="date" value={customFrom} max={customTo || todayIso} onChange={(event) => setCustomFrom(event.target.value)} /></label><label>Hasta<input type="date" value={customTo} min={customFrom} max={todayIso} onChange={(event) => setCustomTo(event.target.value)} /></label><span>La agrupación cambia automáticamente según la amplitud del rango.</span></section>}
+    <section className="card analytics-chart-card">
+      <div className="analytics-legend">
+        <span><i className="income-line" />Ingresos</span>
+        {featured.map((category) => <span key={category.id}><i style={{ background: category.color }} />{category.name}</span>)}
+        <span><i style={{ background: "#7d8ba1" }} />Otros gastos</span>
+      </div>
+      <div className="trend-chart" style={{ gridTemplateColumns: `repeat(${rows.length}, minmax(38px, 1fr))` }}>
+        <svg className="trend-line" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          <polyline points={points} />
+          {points.split(" ").map((point, index) => { const [cx, cy] = point.split(","); return <circle key={rows[index].key} cx={cx} cy={cy} r="1.5" />; })}
+        </svg>
+        {rows.map((row, index) => <div className="trend-column" key={row.key} style={{ "--delay": `${index * 70}ms` } as React.CSSProperties}>
+          <b>{row.expense ? compactMoney(row.expense) : "$0"}</b>
+          <div className="trend-bar" title={`Gastos: ${money.format(row.expense)}`}>
+            {row.segments.map((segment) => <i key={segment.id} style={{ height: `${(segment.amount / maxValue) * 100}%`, background: segment.color }} title={`${segment.name}: ${money.format(segment.amount)}`} />)}
+          </div>
+          <span>{row.label}</span>
+        </div>)}
+      </div>
+    </section>
+    <section className="card analytics-table-card">
+      <div className="section-heading"><div><p className="eyebrow">TABLA DEL PERIODO</p><h3>Ingresos, gastos y balance</h3></div></div>
+      <div className="analytics-table-wrap"><table className="analytics-table"><thead><tr><th>Periodo</th><th>Ingresos</th><th>Gastos</th><th>Balance</th></tr></thead><tbody>{[...rows].reverse().map((row) => <tr key={row.key}><td>{row.label}</td><td className="income-text">+{money.format(row.income)}</td><td className="expense-text">−{money.format(row.expense)}</td><td className={row.net >= 0 ? "income-text" : "expense-text"}>{row.net >= 0 ? "+" : "−"}{money.format(Math.abs(row.net))}</td></tr>)}</tbody></table></div>
+    </section>
+  </section>;
+}
+
+function compactMoney(value: number) {
+  return new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", notation: "compact", maximumFractionDigits: 1 }).format(value);
+}
+
 function Movements({
   transactions,
   allTransactions,
@@ -2767,7 +2900,6 @@ function Movements({
   query,
   onQuery,
   onAdd,
-  onTransfer,
   onEditTransaction,
   onDeleteTransaction,
 }: {
@@ -2779,7 +2911,6 @@ function Movements({
   query: string;
   onQuery: (value: string) => void;
   onAdd: () => void;
-  onTransfer: () => void;
   onEditTransaction: (transaction: Transaction) => void;
   onDeleteTransaction: (transaction: Transaction) => Promise<void>;
 }) {
@@ -2801,7 +2932,6 @@ function Movements({
           <h3>Todos los movimientos</h3>
         </div>
         <div className="movements-heading-actions">
-          <button className="secondary-button" onClick={onTransfer}><ArrowUpRight size={18} /> Pasar dinero</button>
           <button className="compact-primary" onClick={onAdd}><Plus size={18} /> Añadir</button>
         </div>
       </div>
@@ -2850,6 +2980,7 @@ function Accounts({
   onMove,
   onTransaction,
   onTransfer,
+  onGeneralTransfer,
 }: {
   accounts: Account[];
   transactions: Transaction[];
@@ -2860,6 +2991,7 @@ function Accounts({
   onMove: (accountId: string, direction: -1 | 1) => Promise<void>;
   onTransaction: (account: Account, kind: TransactionKind) => void;
   onTransfer: (account: Account) => void;
+  onGeneralTransfer: () => void;
 }) {
   const [confirming, setConfirming] = useState<string | null>(null);
   const [removeError, setRemoveError] = useState("");
@@ -2883,9 +3015,14 @@ function Accounts({
           <p className="eyebrow">ORGANIZACIÓN</p>
           <h3>Tus cuentas y bolsillos</h3>
         </div>
-        <button className="compact-primary" onClick={onAdd}>
-          <Plus size={18} /> Nueva cuenta
-        </button>
+        <div className="accounts-heading-actions">
+          <button className="secondary-button" onClick={onGeneralTransfer}>
+            <ArrowUpRight size={18} /> Pasar dinero
+          </button>
+          <button className="compact-primary" onClick={onAdd}>
+            <Plus size={18} /> Nueva cuenta
+          </button>
+        </div>
       </div>
       <p className="muted section-copy">
         Administra dónde está tu dinero. Al quitar una cuenta conservamos sus
@@ -2899,10 +3036,10 @@ function Accounts({
             (item) => item.account_id === account.id,
           );
           const income = related
-            .filter((item) => item.kind === "income")
+            .filter((item) => item.kind === "income" && !item.is_transfer)
             .reduce((sum, item) => sum + item.amount, 0);
           const expense = related
-            .filter((item) => item.kind === "expense")
+            .filter((item) => item.kind === "expense" && !item.is_transfer)
             .reduce((sum, item) => sum + item.amount, 0);
           return (
             <article className="account-detail" key={account.id}>
@@ -4074,7 +4211,7 @@ function TransactionDetailModal({
         <div className={`transaction-detail-amount ${transaction.kind}`}>
           <span>{transaction.kind === "income" ? <ArrowUpRight /> : <ArrowDownLeft />}</span>
           <div>
-            <small>{transaction.kind === "income" ? "Ingreso" : "Gasto"}</small>
+            <small>{transaction.is_transfer ? (transaction.kind === "income" ? "Traslado recibido" : "Traslado enviado") : transaction.kind === "income" ? "Ingreso" : "Gasto"}</small>
             <strong>{transaction.kind === "income" ? "+" : "−"}{money.format(transaction.amount)}</strong>
           </div>
         </div>
