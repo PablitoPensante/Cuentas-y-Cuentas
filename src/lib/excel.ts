@@ -25,6 +25,35 @@ export const MODEL_FIELDS: Array<{
   { key: "note", label: "Nota", required: false },
 ];
 
+export const DEFAULT_EXCEL_MODEL: ExcelModel = {
+  id: "default-general-model",
+  name: "Modelo general de cuentas",
+  sheet_name: "MOVIMIENTOS",
+  header_row: 3,
+  headers: [
+    "AÑO",
+    "MES ",
+    "DIA",
+    "INGRESOS",
+    "ESTATUS",
+    "DETALLE",
+    "EGRESOS",
+    "ESTATUS DE EGRESOS",
+    "DESCRIPCION EGRESOS",
+    "DETALLE EGRESOS",
+  ],
+  mapping: {
+    date: "",
+    type: "",
+    account: "",
+    category: "ESTATUS",
+    description: "DETALLE",
+    amount: "INGRESOS",
+    note: "",
+  },
+  is_active: true,
+};
+
 async function newWorkbook() {
   const module = await import("exceljs");
   return new module.default.Workbook();
@@ -710,6 +739,69 @@ export async function exportTransactionsWithModel(
   accounts: Account[],
   categories: Category[],
 ) {
+  if (
+    model.id === DEFAULT_EXCEL_MODEL.id ||
+    normalize(model.name).includes("CUENTAS DAVID") ||
+    normalize(model.name).includes("MODELO GENERAL")
+  ) {
+    const templateResponse = await fetch(`${import.meta.env.BASE_URL}modelo-cuentas-general.xlsx`);
+    if (!templateResponse.ok)
+      throw new Error("No pudimos cargar el modelo general de Excel.");
+    const workbook = await newWorkbook();
+    const templateBytes = new Uint8Array(await templateResponse.arrayBuffer());
+    await workbook.xlsx.load(templateBytes as unknown as ExcelJS.Buffer);
+    const sheet = workbook.getWorksheet(model.sheet_name) || workbook.worksheets[0];
+    if (!sheet) throw new Error("El modelo general no contiene una hoja utilizable.");
+    const header = sheetHeader(sheet);
+    if (!header) throw new Error("No encontramos los encabezados del modelo general.");
+    const columns = splitColumns(header.cells);
+    const accountNames = new Map(accounts.map((account) => [account.id, account.name]));
+    const categoryNames = new Map(categories.map((category) => [category.id, category.name]));
+    const monthNames = [
+      "ENERO", "FEBRERO", "MARZO", "ABRIL", "MAYO", "JUNIO",
+      "JULIO", "AGOSTO", "SEPTIEMBRE", "OCTUBRE", "NOVIEMBRE", "DICIEMBRE",
+    ];
+    const ordered = [...transactions].sort((left, right) =>
+      left.occurred_on.localeCompare(right.occurred_on) || left.created_at.localeCompare(right.created_at),
+    );
+    ordered.forEach((transaction, index) => {
+      const row = sheet.getRow(header.row + index + 1);
+      const date = toDateParts(transaction.occurred_on);
+      if (columns.year) row.getCell(columns.year).value = date.year;
+      if (columns.month) row.getCell(columns.month).value = monthNames[date.month - 1];
+      if (columns.day) row.getCell(columns.day).value = date.day;
+      const category = transaction.is_transfer
+        ? "Traslado interno"
+        : categoryNames.get(transaction.category_id || "") || "Sin categoría";
+      const account = accountNames.get(transaction.account_id) || "Capital";
+      const detail = transaction.is_transfer
+        ? transaction.description
+        : `${transaction.description}${account ? ` · ${account}` : ""}`;
+      if (transaction.kind === "income") {
+        const amountColumn = columns.incomes[0];
+        if (amountColumn) {
+          row.getCell(amountColumn).value = transaction.amount;
+          row.getCell(amountColumn).numFmt = '"$"#,##0';
+        }
+        if (columns.incomeCategory) row.getCell(columns.incomeCategory).value = category;
+        if (columns.incomeDescription) row.getCell(columns.incomeDescription).value = detail;
+      } else {
+        if (columns.expense) {
+          row.getCell(columns.expense).value = transaction.amount;
+          row.getCell(columns.expense).numFmt = '"$"#,##0';
+        }
+        if (columns.expenseCategory) row.getCell(columns.expenseCategory).value = category;
+        if (columns.expenseDescription) row.getCell(columns.expenseDescription).value = detail;
+      }
+    });
+    const bytes = await workbook.xlsx.writeBuffer();
+    return {
+      fileName: `Cuentas_${new Date().toISOString().slice(0, 10)}.xlsx`,
+      blob: new Blob([bytes as ArrayBuffer], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      }),
+    };
+  }
   const workbook = await newWorkbook();
   const sheetName = (model.sheet_name || "MOVIMIENTOS").slice(0, 31);
   const sheet = workbook.addWorksheet(sheetName);
@@ -792,4 +884,9 @@ export async function exportTransactionsWithModel(
       type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     }),
   };
+}
+
+function toDateParts(iso: string) {
+  const [year, month, day] = iso.split("-").map(Number);
+  return { year, month, day };
 }

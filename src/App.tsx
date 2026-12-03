@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowDownLeft,
@@ -9,12 +9,12 @@ import {
   CheckCircle2,
   ChartPie,
   ChevronDown,
-  ChevronUp,
   Eye,
   EyeOff,
   FileSpreadsheet,
   Fingerprint,
   Gamepad2,
+  GripVertical,
   HandCoins,
   Image,
   Landmark,
@@ -99,12 +99,14 @@ import {
   uploadTransactionReceipt,
   updateAccount,
   updateCategory,
+  updateSharedExpensePayment,
   updateTransaction,
   updateFinancialPlan,
   upsertSharedExpenseSplits,
   transferBetweenAccounts,
 } from "./services/financeService";
 import {
+  DEFAULT_EXCEL_MODEL,
   exportTransactionsWithModel,
   inspectExcelModel,
   validateExcelWorkbook,
@@ -118,6 +120,12 @@ import {
 } from "./hooks/useDailyReminder";
 import { useFormDraft } from "./hooks/useFormDraft";
 import { recognizeTransferReceipt } from "./lib/receiptRecognition";
+import {
+  deviceBiometricsSupported,
+  hasDeviceBiometricCredential,
+  registerDeviceBiometric,
+  verifyDeviceBiometric,
+} from "./lib/deviceBiometrics";
 import type { ReceiptRecognitionProposal } from "./types/receiptRecognition";
 
 type Screen =
@@ -218,31 +226,7 @@ const headerDate = new Intl.DateTimeFormat("es-CO", {
   .format(appToday)
   .toLocaleUpperCase("es");
 const toDate = (value: string) => new Date(`${value}T12:00:00`);
-const demoModel: ExcelModel = {
-  id: "demo-model",
-  name: "Modelo principal",
-  sheet_name: "MOVIMIENTOS",
-  header_row: 1,
-  headers: [
-    "FECHA",
-    "TIPO",
-    "CUENTA",
-    "CATEGORIA",
-    "DESCRIPCION",
-    "MONTO",
-    "NOTA",
-  ],
-  mapping: {
-    date: "FECHA",
-    type: "TIPO",
-    account: "CUENTA",
-    category: "CATEGORIA",
-    description: "DESCRIPCION",
-    amount: "MONTO",
-    note: "NOTA",
-  },
-  is_active: true,
-};
+const demoModel: ExcelModel = DEFAULT_EXCEL_MODEL;
 const demoGoals: FinancialGoal[] = [];
 
 function Login({
@@ -399,7 +383,7 @@ function Login({
   );
 }
 
-function AppLock({ email, onUnlock }: { email: string; onUnlock: () => void }) {
+function AppLock({ userId, email, onUnlock }: { userId: string; email: string; onUnlock: () => void }) {
   const autoPromptedRef = useRef(false);
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -412,30 +396,33 @@ function AppLock({ email, onUnlock }: { email: string; onUnlock: () => void }) {
     setBusy(false);
     if (authError) setError("La contraseña no coincide."); else onUnlock();
   }
-  async function unlockWithPasskey() {
-    if (!supabase) return;
+  const unlockWithPasskey = useCallback(async () => {
     setBusy(true); setError("");
-    const { error: authError } = await supabase.auth.signInWithPasskey();
-    setBusy(false);
-    if (authError) setError("No pudimos validar la huella, PIN o clave del dispositivo."); else onUnlock();
-  }
+    try {
+      if (hasDeviceBiometricCredential(userId)) {
+        if (await verifyDeviceBiometric(userId)) onUnlock();
+        return;
+      }
+      if (!supabase) return;
+      const { error: authError } = await supabase.auth.signInWithPasskey();
+      if (authError) throw authError;
+      onUnlock();
+    } catch {
+      setError("No pudimos validar la huella, PIN o clave del dispositivo.");
+    } finally {
+      setBusy(false);
+    }
+  }, [onUnlock, userId]);
   useEffect(() => {
     if (!supabase || autoPromptedRef.current || !("PublicKeyCredential" in window)) return;
     autoPromptedRef.current = true;
     const timer = window.setTimeout(() => {
       setBusy(true);
       setError("");
-      void supabase!.auth.signInWithPasskey().then(({ error: authError }) => {
-        setBusy(false);
-        if (authError) {
-          setError("La verificación automática se canceló. Puedes intentarlo otra vez o usar tu contraseña.");
-        } else {
-          onUnlock();
-        }
-      });
+      void unlockWithPasskey();
     }, 180);
     return () => window.clearTimeout(timer);
-  }, [onUnlock]);
+  }, [unlockWithPasskey]);
   return <div className="app-lock" role="dialog" aria-modal="true" aria-labelledby="app-lock-title"><section className="app-lock-card">
     <Fingerprint size={34} />
     <p className="eyebrow">ACCESO RÁPIDO</p><h2 id="app-lock-title">Confirma que eres tú</h2>
@@ -491,6 +478,7 @@ function App() {
     [sharedGroupModalOpen, setSharedGroupModalOpen] = useState(false),
     [sharedExpenseModalOpen, setSharedExpenseModalOpen] = useState(false),
     [sharedPaymentModalOpen, setSharedPaymentModalOpen] = useState(false),
+    [sharedPaymentEditing, setSharedPaymentEditing] = useState<SharedExpensePayment | null>(null),
     [sharedSettlementModalOpen, setSharedSettlementModalOpen] = useState(false);
   const dailyReminder = useDailyReminder(profile?.id ?? null);
   const authUserIdRef = useRef<string | null>(null);
@@ -505,6 +493,12 @@ function App() {
       .querySelector('meta[name="theme-color"]')
       ?.setAttribute("content", theme === "dark" ? "#080b12" : "#f4f7f5");
   }, [theme]);
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: "auto" });
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+    document.querySelector<HTMLElement>(".main-content")?.scrollTo({ top: 0, left: 0, behavior: "auto" });
+  }, [screen]);
   useEffect(() => {
     if (!authenticated && !demoMode) return;
     const params = new URLSearchParams(window.location.search);
@@ -656,7 +650,7 @@ function App() {
         setGoals(finance.goals);
         setGoalEntries(finance.goalEntries);
         setProfile(userProfile);
-        setExcelModel(model);
+        setExcelModel(model || DEFAULT_EXCEL_MODEL);
       })
       .catch(async (error: unknown) => {
         console.error("No se pudieron cargar las cuentas", error);
@@ -1023,13 +1017,10 @@ function App() {
       );
     }
   }
-  async function moveAccount(accountId: string, direction: -1 | 1) {
-    const from = accounts.findIndex((item) => item.id === accountId);
-    const to = from + direction;
-    if (from < 0 || to < 0 || to >= accounts.length) return;
+  async function saveAccountOrder(accountIds: string[]) {
+    if (accountIds.length !== accounts.length || new Set(accountIds).size !== accounts.length) return;
     const previous = accounts;
-    const reordered = [...accounts];
-    [reordered[from], reordered[to]] = [reordered[to], reordered[from]];
+    const reordered = accountIds.map((id) => accounts.find((item) => item.id === id)).filter((item): item is Account => Boolean(item));
     const normalized = reordered.map((item, index) => ({ ...item, sort_order: index }));
     setAccounts(normalized);
     if (demoMode) return;
@@ -1368,19 +1359,23 @@ function App() {
   }
   async function saveSharedPayment(
     input: Pick<SharedExpensePayment, "expense_id" | "member_id" | "amount" | "paid_on" | "note">,
+    existing?: SharedExpensePayment,
   ) {
     const payment = demoMode
       ? {
           ...input,
-          id: crypto.randomUUID(),
+          id: existing?.id || crypto.randomUUID(),
           created_by: profile?.id || "demo-owner",
-          created_at: new Date().toISOString(),
+          created_at: existing?.created_at || new Date().toISOString(),
         }
-      : await addSharedExpensePayment(input);
+      : existing
+        ? await updateSharedExpensePayment(existing.id, input)
+        : await addSharedExpensePayment(input);
     setSharedLedger((current) =>
-      current ? { ...current, payments: [...current.payments, payment] } : current,
+      current ? { ...current, payments: existing ? current.payments.map((item) => item.id === payment.id ? payment : item) : [...current.payments, payment] } : current,
     );
     setSharedPaymentModalOpen(false);
+    setSharedPaymentEditing(null);
   }
   async function saveSharedSettlement(
     input: Pick<
@@ -1469,7 +1464,7 @@ function App() {
     .join("") || "U";
   return (
     <div className="app-shell">
-      {authenticated && appLocked && <AppLock email={authEmail || localStorage.getItem("cuentas:last-email") || ""} onUnlock={() => setAppLocked(false)} />}
+      {authenticated && appLocked && <AppLock userId={authUserId || profile?.id || "current-user"} email={authEmail || localStorage.getItem("cuentas:last-email") || ""} onUnlock={() => setAppLocked(false)} />}
       <aside className="sidebar">
         <div className="sidebar-logo">
           <div className="brand-mark small">
@@ -1675,7 +1670,7 @@ function App() {
             onAdd={() => setAccountModal("new")}
             onEdit={setAccountModal}
             onRemove={removeAccount}
-            onMove={moveAccount}
+            onReorder={saveAccountOrder}
             onTransfer={setCapitalTransferModal}
             onGeneralTransfer={() => setCapitalTransferModal("general")}
             onTransaction={(account, kind) =>
@@ -1701,6 +1696,7 @@ function App() {
             onNewGroup={() => setSharedGroupModalOpen(true)}
             onNewExpense={() => setSharedExpenseModalOpen(true)}
             onNewPayment={() => setSharedPaymentModalOpen(true)}
+            onEditPayment={(payment) => { setSharedPaymentEditing(payment); setSharedPaymentModalOpen(true); }}
             onNewSettlement={() => setSharedSettlementModalOpen(true)}
             onDeleteGroup={removeSharedGroup}
             onDeleteExpense={removeSharedExpense}
@@ -1928,7 +1924,8 @@ function App() {
         <SharedPaymentModal
           userId={profile?.id || "demo-owner"}
           ledger={sharedLedger}
-          onClose={() => setSharedPaymentModalOpen(false)}
+          editing={sharedPaymentEditing || undefined}
+          onClose={() => { setSharedPaymentModalOpen(false); setSharedPaymentEditing(null); }}
           onSave={saveSharedPayment}
         />
       )}
@@ -2501,6 +2498,7 @@ function SharedExpensesModule({
   onNewGroup,
   onNewExpense,
   onNewPayment,
+  onEditPayment,
   onNewSettlement,
   onDeleteGroup,
   onDeleteExpense,
@@ -2514,6 +2512,7 @@ function SharedExpensesModule({
   onNewGroup: () => void;
   onNewExpense: () => void;
   onNewPayment: () => void;
+  onEditPayment: (payment: SharedExpensePayment) => void;
   onNewSettlement: () => void;
   onDeleteGroup: (id: string) => Promise<void>;
   onDeleteExpense: (id: string) => Promise<void>;
@@ -2713,9 +2712,12 @@ function SharedExpensesModule({
                       </div>
                       <div className="shared-payment-detail">
                         <small>Pagaron:</small>
-                        {expensePayments.length ? expensePayments.map((payment, index) => (
-                          <span key={`${payment.member_id}-${index}`}>{memberName(payment.member_id)}: {money.format(payment.amount)}{payment.inferred ? " (inferido)" : ""}</span>
-                        )) : <span>Nadie todavía</span>}
+                        {expensePayments.length ? expensePayments.map((payment, index) => {
+                          const editablePayment = !payment.inferred && "id" in payment
+                            ? ledger.payments.find((item) => item.id === payment.id)
+                            : undefined;
+                          return <span className="shared-payment-chip" key={`${payment.member_id}-${index}`}>{memberName(payment.member_id)}: {money.format(payment.amount)}{payment.inferred ? " (inferido)" : ""}{editablePayment && <button type="button" onClick={() => onEditPayment(editablePayment)} aria-label={`Editar aporte de ${memberName(payment.member_id)}`}><Pencil size={12} /> Editar</button>}</span>;
+                        }) : <span>Nadie todavía</span>}
                       </div>
                       {typeof expense.metadata?.receipt_name === "string" && <small>Comprobante: {expense.metadata.receipt_name}</small>}
                       {canDeleteExpense && (
@@ -2866,7 +2868,8 @@ function Analytics({ transactions, categories }: { transactions: Transaction[]; 
         {featured.map((category) => <span key={category.id}><i style={{ background: category.color }} />{category.name}</span>)}
         <span><i style={{ background: "#7d8ba1" }} />Otros gastos</span>
       </div>
-      <div className="trend-chart" style={{ gridTemplateColumns: `repeat(${rows.length}, minmax(38px, 1fr))` }}>
+      <div className="analytics-chart-scroll" tabIndex={0} aria-label="Gráfica desplazable por periodos">
+      <div className="trend-chart" style={{ gridTemplateColumns: `repeat(${rows.length}, minmax(38px, 1fr))`, minWidth: `${Math.max(520, rows.length * 56)}px` }}>
         <svg className="trend-line" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
           <polyline points={points} />
           {points.split(" ").map((point, index) => { const [cx, cy] = point.split(","); return <circle key={rows[index].key} cx={cx} cy={cy} r="1.5" />; })}
@@ -2879,10 +2882,11 @@ function Analytics({ transactions, categories }: { transactions: Transaction[]; 
           <span>{row.label}</span>
         </div>)}
       </div>
+      </div>
     </section>
     <section className="card analytics-table-card">
       <div className="section-heading"><div><p className="eyebrow">TABLA DEL PERIODO</p><h3>Ingresos, gastos y balance</h3></div></div>
-      <div className="analytics-table-wrap"><table className="analytics-table"><thead><tr><th>Periodo</th><th>Ingresos</th><th>Gastos</th><th>Balance</th></tr></thead><tbody>{[...rows].reverse().map((row) => <tr key={row.key}><td>{row.label}</td><td className="income-text">+{money.format(row.income)}</td><td className="expense-text">−{money.format(row.expense)}</td><td className={row.net >= 0 ? "income-text" : "expense-text"}>{row.net >= 0 ? "+" : "−"}{money.format(Math.abs(row.net))}</td></tr>)}</tbody></table></div>
+      <div className="analytics-table-wrap"><table className="analytics-table"><thead><tr><th>Periodo</th><th>Ingresos</th><th>Gastos</th><th>Balance</th></tr></thead><tbody>{[...rows].reverse().map((row) => <tr key={row.key}><td data-label="Periodo">{row.label}</td><td data-label="Ingresos" className="income-text">+{money.format(row.income)}</td><td data-label="Gastos" className="expense-text">−{money.format(row.expense)}</td><td data-label="Balance" className={row.net >= 0 ? "income-text" : "expense-text"}>{row.net >= 0 ? "+" : "−"}{money.format(Math.abs(row.net))}</td></tr>)}</tbody></table></div>
     </section>
   </section>;
 }
@@ -2977,7 +2981,7 @@ function Accounts({
   onAdd,
   onEdit,
   onRemove,
-  onMove,
+  onReorder,
   onTransaction,
   onTransfer,
   onGeneralTransfer,
@@ -2988,7 +2992,7 @@ function Accounts({
   onAdd: () => void;
   onEdit: (account: Account) => void;
   onRemove: (account: Account) => Promise<void>;
-  onMove: (accountId: string, direction: -1 | 1) => Promise<void>;
+  onReorder: (accountIds: string[]) => Promise<void>;
   onTransaction: (account: Account, kind: TransactionKind) => void;
   onTransfer: (account: Account) => void;
   onGeneralTransfer: () => void;
@@ -2996,6 +3000,30 @@ function Accounts({
   const [confirming, setConfirming] = useState<string | null>(null);
   const [removeError, setRemoveError] = useState("");
   const [removing, setRemoving] = useState(false);
+  const [orderedAccounts, setOrderedAccounts] = useState(accounts);
+  const [draggedId, setDraggedId] = useState<string | null>(null);
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
+  useEffect(() => { if (!draggedId) setOrderedAccounts(accounts); }, [accounts, draggedId]);
+  function moveDraggedAccount(targetId: string) {
+    if (!draggedId || draggedId === targetId) return;
+    setOrderedAccounts((current) => {
+      const from = current.findIndex((item) => item.id === draggedId);
+      const to = current.findIndex((item) => item.id === targetId);
+      if (from < 0 || to < 0) return current;
+      const next = [...current];
+      const [moved] = next.splice(from, 1);
+      next.splice(to, 0, moved);
+      return next;
+    });
+    setDragOverId(targetId);
+  }
+  function finishDrag() {
+    if (!draggedId) return;
+    const ids = orderedAccounts.map((item) => item.id);
+    setDraggedId(null);
+    setDragOverId(null);
+    void onReorder(ids);
+  }
   async function confirmRemove(account: Account) {
     setRemoving(true);
     setRemoveError("");
@@ -3028,8 +3056,8 @@ function Accounts({
         Administra dónde está tu dinero. Al quitar una cuenta conservamos sus
         movimientos históricos.
       </p>
-      <div className="accounts-detail-grid">
-        {accounts.map((account, accountIndex) => {
+      <div className={`accounts-detail-grid ${draggedId ? "is-sorting" : ""}`} onPointerMove={(event) => { if (!draggedId || event.pointerType === "mouse") return; const target = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-account-id]"); if (target?.dataset.accountId) moveDraggedAccount(target.dataset.accountId); }} onPointerUp={finishDrag} onPointerCancel={() => { setDraggedId(null); setDragOverId(null); setOrderedAccounts(accounts); }}>
+        {orderedAccounts.map((account) => {
           const isCapital = account.name.trim().toLocaleLowerCase("es") === "capital";
           const isSavingsPocket = savingsAccountIds.has(account.id);
           const related = transactions.filter(
@@ -3042,7 +3070,7 @@ function Accounts({
             .filter((item) => item.kind === "expense" && !item.is_transfer)
             .reduce((sum, item) => sum + item.amount, 0);
           return (
-            <article className="account-detail" key={account.id}>
+            <article className={`account-detail ${draggedId === account.id ? "dragging" : ""} ${dragOverId === account.id ? "drag-over" : ""}`} key={account.id} data-account-id={account.id} onDragOver={(event) => { event.preventDefault(); moveDraggedAccount(account.id); }} onDrop={(event) => event.preventDefault()}>
               <div className="account-detail-head">
                 <span
                   className="account-icon"
@@ -3065,20 +3093,15 @@ function Accounts({
                 </div>
                 <div className="account-actions">
                   <button
-                    aria-label={`Subir prioridad de ${account.name}`}
-                    title="Subir en los selectores"
-                    onClick={() => void onMove(account.id, -1)}
-                    disabled={accountIndex === 0}
+                    className="account-drag-handle"
+                    aria-label={`Arrastrar ${account.name} para cambiar su prioridad`}
+                    title="Mantén pulsado y arrastra"
+                    draggable
+                    onDragStart={(event) => { setDraggedId(account.id); setDragOverId(account.id); event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", account.id); }}
+                    onDragEnd={finishDrag}
+                    onPointerDown={(event) => { if (event.pointerType === "mouse") return; event.currentTarget.setPointerCapture(event.pointerId); setDraggedId(account.id); setDragOverId(account.id); }}
                   >
-                    <ChevronUp size={16} />
-                  </button>
-                  <button
-                    aria-label={`Bajar prioridad de ${account.name}`}
-                    title="Bajar en los selectores"
-                    onClick={() => void onMove(account.id, 1)}
-                    disabled={accountIndex === accounts.length - 1}
-                  >
-                    <ChevronDown size={16} />
+                    <GripVertical size={17} />
                   </button>
                   {!isSavingsPocket && (
                     <>
@@ -3196,21 +3219,19 @@ function SettingsScreen({
 }) {
   const [passkeyBusy, setPasskeyBusy] = useState(false);
   const [passkeyMessage, setPasskeyMessage] = useState("");
-  const passkeySupported =
-    typeof window !== "undefined" && "PublicKeyCredential" in window;
+  const passkeySupported = deviceBiometricsSupported();
   async function registerPasskey() {
-    if (!supabase || demoMode) return;
+    if (!supabase || demoMode || !profile) return;
     setPasskeyBusy(true);
     setPasskeyMessage("");
-    const { error } = await supabase.auth.registerPasskey();
-    setPasskeyBusy(false);
-    setPasskeyMessage(
-      error
-        ? error.code === "webauthn_credential_exists"
-          ? "Este dispositivo ya está registrado."
-          : "No pudimos registrar la huella o clave del dispositivo."
-        : "Acceso biométrico registrado. Ya puedes usarlo al iniciar sesión.",
-    );
+    try {
+      await registerDeviceBiometric(profile.id, profile.display_name);
+      setPasskeyMessage("Acceso del dispositivo registrado. Desde ahora la app solicitará directamente tu huella, rostro o PIN.");
+    } catch {
+      setPasskeyMessage("No pudimos registrar la huella o clave del dispositivo.");
+    } finally {
+      setPasskeyBusy(false);
+    }
   }
   const permissionLabel =
     reminder.permission === "granted"
@@ -5849,17 +5870,17 @@ function SharedExpenseModal({ userId, members, accounts, transactions, onClose, 
   </section></div>;
 }
 
-function SharedPaymentModal({ userId, ledger, onClose, onSave }: { userId: string; ledger: SharedLedger; onClose: () => void; onSave: (input: Pick<SharedExpensePayment, "expense_id" | "member_id" | "amount" | "paid_on" | "note">) => Promise<void> }) {
-  const { draft, patchDraft, clearDraft, discardDraft } = useFormDraft(userId, "shared-payment", { expenseId: ledger.expenses[0]?.id || "", memberId: ledger.members[0]?.id || "", amount: null as number | null, date: todayIso, note: "" });
+function SharedPaymentModal({ userId, ledger, editing, onClose, onSave }: { userId: string; ledger: SharedLedger; editing?: SharedExpensePayment; onClose: () => void; onSave: (input: Pick<SharedExpensePayment, "expense_id" | "member_id" | "amount" | "paid_on" | "note">, existing?: SharedExpensePayment) => Promise<void> }) {
+  const { draft, patchDraft, clearDraft, discardDraft } = useFormDraft(userId, `shared-payment:${editing?.id || "new"}`, { expenseId: editing?.expense_id || ledger.expenses[0]?.id || "", memberId: editing?.member_id || ledger.members[0]?.id || "", amount: editing?.amount ?? (null as number | null), date: editing?.paid_on || todayIso, note: editing?.note || "" });
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   useModalBehavior(onClose);
-  async function submit(event: React.FormEvent) { event.preventDefault(); if (!draft.expenseId || !draft.memberId || !draft.amount) return; setBusy(true); setError(""); try { await onSave({ expense_id: draft.expenseId, member_id: draft.memberId, amount: draft.amount, paid_on: draft.date, note: draft.note.trim() || null }); clearDraft(); } catch (reason) { setError(readableAppError(reason, "No pudimos guardar el aporte.")); } finally { setBusy(false); } }
-  return <div className="modal-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="modal shared-modal"><div className="modal-header"><div><p className="eyebrow">APORTE REAL</p><h3>Registrar pago parcial</h3></div><button type="button" className="icon-button" onClick={onClose}><X /></button></div><form className="transaction-form" onSubmit={submit}>
+  async function submit(event: React.FormEvent) { event.preventDefault(); if (!draft.expenseId || !draft.memberId || !draft.amount) return; setBusy(true); setError(""); try { await onSave({ expense_id: draft.expenseId, member_id: draft.memberId, amount: draft.amount, paid_on: draft.date, note: draft.note.trim() || null }, editing); clearDraft(); } catch (reason) { setError(readableAppError(reason, "No pudimos guardar el aporte.")); } finally { setBusy(false); } }
+  return <div className="modal-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="modal shared-modal"><div className="modal-header"><div><p className="eyebrow">{editing ? "EDITAR APORTE" : "APORTE REAL"}</p><h3>{editing ? "Corregir aporte registrado" : "Registrar pago parcial"}</h3></div><button type="button" className="icon-button" onClick={onClose}><X /></button></div><form className="transaction-form" onSubmit={submit}>
     <label>Gasto<span className="select-wrap"><select value={draft.expenseId} onChange={(event) => patchDraft("expenseId", event.target.value)}>{ledger.expenses.map((expense) => <option key={expense.id} value={expense.id}>{expense.title}</option>)}</select><ChevronDown /></span></label>
     <label>Participante<span className="select-wrap"><select value={draft.memberId} onChange={(event) => patchDraft("memberId", event.target.value)}>{ledger.members.map((member) => <option key={member.id} value={member.id}>{member.display_name}</option>)}</select><ChevronDown /></span></label>
     <div className="form-grid"><label>Monto<MoneyInput min={1} value={draft.amount} onValueChange={(value) => patchDraft("amount", value)} /></label><label>Fecha<input type="date" value={draft.date} onChange={(event) => patchDraft("date", event.target.value)} /></label></div><label>Nota<textarea value={draft.note} onChange={(event) => patchDraft("note", event.target.value)} /></label>{error && <p className="form-error" role="alert">{error}</p>}
-    <div className="draft-form-actions"><button type="button" className="draft-discard-button" onClick={discardDraft}>Descartar</button><button className="primary-button" disabled={busy || !draft.amount || !draft.expenseId}>{busy ? "Guardando…" : "Guardar aporte"}</button></div>
+    <div className="draft-form-actions"><button type="button" className="draft-discard-button" onClick={editing ? onClose : discardDraft}>{editing ? "Cancelar" : "Descartar"}</button><button className="primary-button" disabled={busy || !draft.amount || !draft.expenseId}>{busy ? "Guardando…" : editing ? "Guardar cambios" : "Guardar aporte"}</button></div>
   </form></section></div>;
 }
 

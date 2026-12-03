@@ -1093,6 +1093,23 @@ export async function addSharedExpensePayment(
   return { ...data, amount: Number(data.amount) } as SharedExpensePayment;
 }
 
+export async function updateSharedExpensePayment(
+  paymentId: string,
+  input: Pick<SharedExpensePayment, "expense_id" | "member_id" | "amount" | "paid_on" | "note">,
+): Promise<SharedExpensePayment> {
+  if (!UUID_PATTERN.test(paymentId)) throw new Error("El aporte no es válido");
+  if (!Number.isSafeInteger(input.amount) || input.amount <= 0 || input.amount > MAX_COP_AMOUNT)
+    throw new Error("El pago real no es válido");
+  const { data, error } = await client()
+    .from("shared_expense_payments")
+    .update(input)
+    .eq("id", paymentId)
+    .select("id,expense_id,member_id,amount,paid_on,note,created_by,created_at")
+    .single();
+  if (error) throw error;
+  return { ...data, amount: Number(data.amount) } as SharedExpensePayment;
+}
+
 export async function addSharedSettlement(
   input: Pick<
     SharedSettlement,
