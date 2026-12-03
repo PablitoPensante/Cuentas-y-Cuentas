@@ -729,6 +729,62 @@ export async function addTransaction(
   return { ...data, amount: Number(data.amount) } as Transaction;
 }
 
+export async function updateTransaction(
+  id: string,
+  input: Pick<
+    NewTransaction,
+    "account_id" | "category_id" | "kind" | "amount" | "description" | "note" | "occurred_on"
+  >,
+): Promise<Transaction> {
+  if (!UUID_PATTERN.test(id)) throw new Error("El movimiento no es válido");
+  if (!Number.isSafeInteger(input.amount) || input.amount <= 0 || input.amount > MAX_COP_AMOUNT)
+    throw new Error("El monto debe ser un valor entero mayor que cero");
+  const description = input.description.trim();
+  if (!description || description.length > 160)
+    throw new Error("La descripción no es válida");
+  const { data, error } = await client()
+    .from("transactions")
+    .update({ ...input, description })
+    .eq("id", id)
+    .eq("is_transfer", false)
+    .select(
+      "id,account_id,category_id,kind,amount,description,note,occurred_on,created_at,source_import_id,is_transfer,transfer_group_id",
+    )
+    .single();
+  if (error) throw error;
+  return { ...data, amount: Number(data.amount) } as Transaction;
+}
+
+export async function deleteTransaction(transaction: Transaction): Promise<string[]> {
+  if (!UUID_PATTERN.test(transaction.id)) throw new Error("El movimiento no es válido");
+  const api = client();
+  let transactionIds = [transaction.id];
+  if (transaction.transfer_group_id) {
+    const { data, error } = await api
+      .from("transactions")
+      .select("id")
+      .eq("transfer_group_id", transaction.transfer_group_id);
+    if (error) throw error;
+    transactionIds = (data || []).map((item) => item.id);
+  }
+  const { data: receiptRows, error: receiptError } = await api
+    .from("transaction_receipts")
+    .select("storage_path")
+    .in("transaction_id", transactionIds);
+  if (receiptError) throw receiptError;
+  const storagePaths = (receiptRows || []).map((item) => item.storage_path);
+  if (storagePaths.length) {
+    const { error } = await api.storage.from("transaction-receipts").remove(storagePaths);
+    if (error) throw error;
+  }
+  const deletion = transaction.transfer_group_id
+    ? api.from("transactions").delete().eq("transfer_group_id", transaction.transfer_group_id)
+    : api.from("transactions").delete().eq("id", transaction.id);
+  const { error } = await deletion;
+  if (error) throw error;
+  return transactionIds;
+}
+
 export async function transferBetweenAccounts(input: {
   from_account_id: string;
   to_account_id: string;

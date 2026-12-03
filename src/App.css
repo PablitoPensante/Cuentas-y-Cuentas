@@ -2939,11 +2939,66 @@ textarea {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.transaction-detail-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 18px;
+}
+.transaction-detail-actions > button {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 12px;
+  font-weight: 800;
+}
+.transaction-delete-button {
+  border: 1px solid #6d343c;
+  background: #341b21;
+  color: #ff7a84;
+}
+.transaction-delete-confirm {
+  grid-column: 1 / -1;
+  padding: 14px;
+  border: 1px solid #6d343c;
+  border-radius: 13px;
+  background: #28171d;
+}
+.transaction-delete-confirm p {
+  margin: 0 0 12px;
+  color: #e3c6ca;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.transaction-delete-confirm > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.transaction-delete-confirm button {
+  min-height: 38px;
+  padding: 8px 12px;
+  border: 1px solid #45515d;
+  border-radius: 10px;
+  background: #18212c;
+  color: #dbe3df;
+  font-weight: 800;
+}
+.transaction-delete-confirm button.danger {
+  border-color: #aa414b;
+  background: #b7414d;
+  color: #fff;
+}
 @media (max-width: 520px) {
   .transaction-detail-grid { grid-template-columns: 1fr; }
   .transaction-detail-grid > div.wide { grid-column: auto; }
   .transaction-detail-receipt { align-items: stretch; flex-direction: column; }
   .transaction-detail-receipt .receipt-action { justify-items: stretch; }
+  .transaction-detail-actions { grid-template-columns: 1fr; }
+  .transaction-delete-confirm { grid-column: auto; }
+  .transaction-delete-confirm > div { display: grid; }
 }
 
 :root[data-theme="light"] .global-notice {
@@ -3883,6 +3938,18 @@ textarea {
   }
 }
 @media (max-width: 620px) {
+  .accounts-manager {
+    min-width: 0;
+    overflow: hidden;
+  }
+  .accounts-manager .section-heading {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .accounts-manager .compact-primary {
+    width: 100%;
+    justify-content: center;
+  }
   .goal-actions {
     grid-template-columns: 1fr;
     gap: 0;
@@ -3900,15 +3967,49 @@ textarea {
   }
   .accounts-detail-grid {
     grid-template-columns: 1fr;
+    min-width: 0;
   }
   .account-detail {
+    min-width: 0;
     padding: 17px;
+  }
+  .account-detail-head {
+    grid-template-columns: 44px minmax(0, 1fr);
+    gap: 10px;
+  }
+  .account-detail-head > div:not(.account-actions) {
+    min-width: 0;
+  }
+  .account-detail-head h4 {
+    overflow: hidden;
+    font-size: 17px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .account-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+    width: 100%;
+  }
+  .account-actions button {
+    flex: 0 0 36px;
+    width: 36px;
+    height: 36px;
   }
   .account-current {
     font-size: 26px;
   }
   .account-money-actions {
     grid-template-columns: 1fr;
+  }
+  .account-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .account-metrics > div {
+    min-width: 0;
+  }
+  .account-metrics b {
+    overflow-wrap: anywhere;
   }
   .deactivate-confirm {
     flex-wrap: wrap;
@@ -4081,6 +4182,18 @@ textarea {
 :root[data-theme="light"] .transaction-detail-receipt {
   background: #eff9f3;
   border-color: #b9d9c7;
+}
+:root[data-theme="light"] .transaction-delete-button {
+  background: #fff0f1;
+  border-color: #e4b2b7;
+  color: #b13d48;
+}
+:root[data-theme="light"] .transaction-delete-confirm {
+  background: #fff5f5;
+  border-color: #e4b2b7;
+}
+:root[data-theme="light"] .transaction-delete-confirm p {
+  color: #78363d;
 }
 :root[data-theme="light"] .managed-profile-item {
   color: #27342f;
@@ -4346,3 +4459,79 @@ textarea {
     right: 18px;
   }
 }
+.movements-heading-actions,
+.movement-kind-filter,
+.movement-date-filter {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.movement-filters {
+  display: grid;
+  gap: 0.85rem;
+  margin: 1rem 0;
+  padding: 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--panel) 84%, transparent);
+}
+
+.movement-kind-filter button,
+.movement-date-filter button {
+  min-height: 40px;
+  padding: 0.55rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--muted);
+  background: var(--panel-strong);
+}
+
+.movement-kind-filter button.active {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel-strong));
+}
+
+.movement-date-filter label {
+  display: grid;
+  gap: 0.3rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.movement-date-filter input { min-height: 40px; }
+
+@media (max-width: 620px) {
+  .movements-heading-actions { width: 100%; }
+  .movements-heading-actions > button { flex: 1; justify-content: center; }
+  .movement-kind-filter { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .movement-date-filter { display: grid; grid-template-columns: 1fr 1fr; }
+  .movement-date-filter button { grid-column: 1 / -1; }
+}
+.app-lock {
+  position: fixed;
+  inset: 0;
+  z-index: 5000;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: color-mix(in srgb, var(--background) 88%, transparent);
+  backdrop-filter: blur(18px);
+}
+
+.app-lock-card {
+  width: min(430px, 100%);
+  display: grid;
+  gap: 1rem;
+  padding: 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: 24px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+
+.app-lock-card form { display: grid; gap: 0.75rem; }
+.app-lock-card .primary-button,
+.app-lock-card .secondary-button { width: 100%; justify-content: center; }

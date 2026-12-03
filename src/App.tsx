@@ -77,6 +77,7 @@ import {
   createCategory,
   createSignedReceiptUrl,
   deactivateAccount,
+  deleteTransaction,
   deleteManagedProfile,
   deleteSharedExpense,
   deleteSharedExpenseGroup,
@@ -98,6 +99,7 @@ import {
   uploadTransactionReceipt,
   updateAccount,
   updateCategory,
+  updateTransaction,
   updateFinancialPlan,
   upsertSharedExpenseSplits,
   transferBetweenAccounts,
@@ -130,6 +132,7 @@ type TransactionModalPreset = {
   accountId?: string;
   kind?: TransactionKind;
   action?: "add" | "withdraw";
+  edit?: Transaction;
 };
 type NewFinancialGoalInput = Pick<
   FinancialGoal,
@@ -250,7 +253,7 @@ function Login({
   theme: Theme;
   onToggleTheme: () => void;
 }) {
-  const [email, setEmail] = useState(""),
+  const [email, setEmail] = useState(() => localStorage.getItem("cuentas:last-email") || ""),
     [password, setPassword] = useState(""),
     [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false),
@@ -262,19 +265,25 @@ function Login({
     if (!supabase) return;
     setBusy(true);
     setMessage("");
+    sessionStorage.setItem("cuentas:just-authenticated", "1");
     const { error } = await supabase.auth.signInWithPassword({ email, password });
     setBusy(false);
     if (error) {
+      sessionStorage.removeItem("cuentas:just-authenticated");
       setMessage("No pudimos iniciar sesión. Revisa el correo y la contraseña.");
+    } else {
+      localStorage.setItem("cuentas:last-email", email.trim().toLowerCase());
     }
   }
   async function signInWithPasskey() {
     if (!supabase) return;
     setBusy(true);
     setMessage("");
+    sessionStorage.setItem("cuentas:just-authenticated", "1");
     const { error } = await supabase.auth.signInWithPasskey();
     setBusy(false);
     if (error) {
+      sessionStorage.removeItem("cuentas:just-authenticated");
       setMessage(
         error.code === "passkey_disabled"
           ? "El acceso con huella aún no está habilitado en Supabase."
@@ -389,12 +398,42 @@ function Login({
   );
 }
 
+function AppLock({ email, onUnlock }: { email: string; onUnlock: () => void }) {
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function unlockWithPassword(event: React.FormEvent) {
+    event.preventDefault();
+    if (!supabase || !email) return;
+    setBusy(true); setError("");
+    const { error: authError } = await supabase.auth.signInWithPassword({ email, password });
+    setBusy(false);
+    if (authError) setError("La contraseña no coincide."); else onUnlock();
+  }
+  async function unlockWithPasskey() {
+    if (!supabase) return;
+    setBusy(true); setError("");
+    const { error: authError } = await supabase.auth.signInWithPasskey();
+    setBusy(false);
+    if (authError) setError("No pudimos validar la huella, PIN o clave del dispositivo."); else onUnlock();
+  }
+  return <div className="app-lock" role="dialog" aria-modal="true" aria-labelledby="app-lock-title"><section className="app-lock-card">
+    <Fingerprint size={34} />
+    <p className="eyebrow">ACCESO RÁPIDO</p><h2 id="app-lock-title">Confirma que eres tú</h2>
+    <p className="muted">{email}. Tus datos siguen cargados y ningún borrador se pierde.</p>
+    <button className="primary-button" type="button" onClick={() => void unlockWithPasskey()} disabled={busy}><Fingerprint size={18} /> Huella, rostro o PIN</button>
+    <form onSubmit={unlockWithPassword}><label>O usa tu contraseña<input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required /></label><button className="secondary-button" disabled={busy || !password}>Desbloquear</button></form>
+    {error && <p className="form-error" role="alert">{error}</p>}
+  </section></div>;
+}
+
 function App() {
   const [theme, setTheme] = useState<Theme>(getInitialTheme);
   const [authenticated, setAuthenticated] = useState(false),
     [authUserId, setAuthUserId] = useState<string | null>(null),
     [authEmail, setAuthEmail] = useState<string | null>(null),
     [demoMode, setDemoMode] = useState(false),
+    [appLocked, setAppLocked] = useState(false),
     [screen, setScreen] = useState<Screen>("inicio");
   const [accounts, setAccounts] = useState<Account[]>([]),
     [categories, setCategories] = useState<Category[]>([]),
@@ -418,8 +457,9 @@ function App() {
     [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [transactionModal, setTransactionModal] =
       useState<TransactionModalPreset | null>(null),
+    [sharedReceiptFile, setSharedReceiptFile] = useState<File | null>(null),
     [accountModal, setAccountModal] = useState<Account | "new" | null>(null),
-    [capitalTransferModal, setCapitalTransferModal] = useState<Account | null>(null);
+    [capitalTransferModal, setCapitalTransferModal] = useState<Account | "general" | null>(null);
   const [goalEntryModal, setGoalEntryModal] = useState<FinancialGoal | null>(
       null,
     ),
@@ -437,6 +477,7 @@ function App() {
   const authUserIdRef = useRef<string | null>(null);
   const receiptLoadRequestRef = useRef(0);
   const profileMenuRef = useRef<HTMLDivElement>(null);
+  const hiddenAtRef = useRef(0);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.style.colorScheme = theme;
@@ -445,6 +486,24 @@ function App() {
       .querySelector('meta[name="theme-color"]')
       ?.setAttribute("content", theme === "dark" ? "#080b12" : "#f4f7f5");
   }, [theme]);
+  useEffect(() => {
+    if (!authenticated && !demoMode) return;
+    const params = new URLSearchParams(window.location.search);
+    const id = params.get("shared_receipt");
+    if (!id || !("caches" in window)) return;
+    const key = new URL(`shared-receipts/${id}`, window.location.href).toString();
+    void caches.open("cuentas-shared-receipts").then(async (cache) => {
+      const response = await cache.match(key);
+      if (!response) return;
+      const blob = await response.blob();
+      const name = decodeURIComponent(response.headers.get("x-file-name") || "comprobante.jpg");
+      setSharedReceiptFile(new File([blob], name, { type: blob.type || "image/jpeg" }));
+      setTransactionModal({});
+      await cache.delete(key);
+      params.delete("shared_receipt");
+      history.replaceState(null, "", `${location.pathname}${params.size ? `?${params}` : ""}${location.hash}`);
+    });
+  }, [authenticated, demoMode]);
   useEffect(() => {
     if (!mobileMenuOpen) return;
     const previousOverflow = document.body.style.overflow;
@@ -500,6 +559,9 @@ function App() {
       }
 
       if (userChanged) {
+        const justAuthenticated = sessionStorage.getItem("cuentas:just-authenticated") === "1";
+        sessionStorage.removeItem("cuentas:just-authenticated");
+        setAppLocked(!justAuthenticated);
         clearPrivateData();
         setLoading(true);
         setAuthUserId(userId);
@@ -538,6 +600,15 @@ function App() {
       listener.subscription.unsubscribe();
     };
   }, []);
+  useEffect(() => {
+    if (!authenticated || demoMode) return;
+    const onVisibility = () => {
+      if (document.hidden) hiddenAtRef.current = Date.now();
+      else if (hiddenAtRef.current && Date.now() - hiddenAtRef.current > 30_000) setAppLocked(true);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [authenticated, demoMode]);
   useEffect(() => {
     if (!profileMenuOpen) return;
     const closeProfileMenu = (event: PointerEvent) => {
@@ -670,6 +741,25 @@ function App() {
     );
   }, [query, transactions, categories]);
   async function saveTransaction(input: NewTransaction, receiptFile?: File) {
+    const editing = transactionModal?.edit;
+    if (editing) {
+      if (editing.is_transfer)
+        throw new Error("Los traslados internos no se editan por separado");
+      if (demoMode) {
+        setTransactions((current) =>
+          current.map((item) =>
+            item.id === editing.id ? { ...item, ...input } : item,
+          ),
+        );
+      } else {
+        const updated = await updateTransaction(editing.id, input);
+        setTransactions((current) =>
+          current.map((item) => (item.id === updated.id ? updated : item)),
+        );
+      }
+      setTransactionModal(null);
+      return;
+    }
     if (demoMode) {
       setTransactions((current) => [
         {
@@ -722,6 +812,21 @@ function App() {
     } finally {
       setTransactionModal(null);
     }
+  }
+  async function removeTransaction(transaction: Transaction) {
+    let removedIds: string[];
+    if (demoMode) {
+      removedIds = transaction.transfer_group_id
+        ? transactions
+            .filter((item) => item.transfer_group_id === transaction.transfer_group_id)
+            .map((item) => item.id)
+        : [transaction.id];
+    } else {
+      removedIds = await deleteTransaction(transaction);
+    }
+    const removed = new Set(removedIds);
+    setTransactions((current) => current.filter((item) => !removed.has(item.id)));
+    setReceipts((current) => current.filter((item) => !removed.has(item.transaction_id)));
   }
   async function saveCapitalTransfer(input: {
     from_account_id: string;
@@ -1106,11 +1211,19 @@ function App() {
       SharedExpensePayment,
       "member_id" | "amount" | "paid_on" | "note"
     > | null;
+    paidFromAccountId: string | null;
   }) {
     if (!selectedSharedGroupId || !sharedLedger) return;
+    let linkedTransaction: Transaction | null = null;
+    if (input.initialPayment && input.paidFromAccountId) {
+      linkedTransaction = demoMode
+        ? { id: crypto.randomUUID(), account_id: input.paidFromAccountId, category_id: null, kind: "expense" as const, amount: input.expense.amount, description: `Gasto compartido · ${input.expense.title}`, note: input.expense.description, occurred_on: input.expense.occurred_on, is_transfer: false, transfer_group_id: null, created_at: new Date().toISOString() }
+        : await addTransaction({ account_id: input.paidFromAccountId, category_id: null, kind: "expense", amount: input.expense.amount, description: `Gasto compartido · ${input.expense.title}`, note: input.expense.description, occurred_on: input.expense.occurred_on });
+    }
+    const expenseInput = { ...input.expense, metadata: { ...input.expense.metadata, transaction_id: linkedTransaction?.id || null, paid_from_account_id: input.paidFromAccountId } };
     const expense = demoMode
       ? {
-          ...input.expense,
+          ...expenseInput,
           id: crypto.randomUUID(),
           group_id: selectedSharedGroupId,
           created_by: profile?.id || "demo-owner",
@@ -1119,7 +1232,7 @@ function App() {
           updated_at: new Date().toISOString(),
         }
       : await createSharedExpense({
-          ...input.expense,
+          ...expenseInput,
           group_id: selectedSharedGroupId,
         });
     let splits: SharedExpenseSplit[];
@@ -1170,6 +1283,7 @@ function App() {
         }
       } catch (reason) {
         await deleteSharedExpense(expense.id).catch(() => undefined);
+        if (linkedTransaction) await deleteTransaction(linkedTransaction).catch(() => undefined);
         throw reason;
       }
     }
@@ -1185,6 +1299,7 @@ function App() {
           }
         : current,
     );
+    if (linkedTransaction) setTransactions((current) => [linkedTransaction!, ...current]);
     setSharedExpenseModalOpen(false);
   }
   async function removeSharedGroup(groupId: string) {
@@ -1202,6 +1317,8 @@ function App() {
     setSharedLedger(null);
   }
   async function removeSharedExpense(expenseId: string) {
+    const linkedId = sharedLedger?.expenses.find((item) => item.id === expenseId)?.metadata?.transaction_id;
+    const linkedTransaction = typeof linkedId === "string" ? transactions.find((item) => item.id === linkedId) : undefined;
     if (demoMode) {
       setSharedLedger((current) =>
         current
@@ -1219,6 +1336,10 @@ function App() {
       return;
     }
     await deleteSharedExpense(expenseId);
+    if (linkedTransaction) {
+      await deleteTransaction(linkedTransaction);
+      setTransactions((current) => current.filter((item) => item.id !== linkedTransaction.id));
+    }
     if (selectedSharedGroupId) await refreshSharedLedger(selectedSharedGroupId);
   }
   async function saveSharedPayment(
@@ -1322,6 +1443,7 @@ function App() {
     .join("") || "U";
   return (
     <div className="app-shell">
+      {authenticated && appLocked && <AppLock email={authEmail || localStorage.getItem("cuentas:last-email") || ""} onUnlock={() => setAppLocked(false)} />}
       <aside className="sidebar">
         <div className="sidebar-logo">
           <div className="brand-mark small">
@@ -1492,6 +1614,8 @@ function App() {
             onGoalHistory={setGoalHistoryModal}
             onGoalCreate={() => setGoalCreateModalOpen(true)}
             onSeeAll={() => setScreen("movimientos")}
+            onEditTransaction={(transaction) => setTransactionModal({ edit: transaction })}
+            onDeleteTransaction={removeTransaction}
           />
         )}
         {screen === "movimientos" && (
@@ -1504,6 +1628,9 @@ function App() {
             query={query}
             onQuery={setQuery}
             onAdd={() => setTransactionModal({})}
+            onTransfer={() => setCapitalTransferModal("general")}
+            onEditTransaction={(transaction) => setTransactionModal({ edit: transaction })}
+            onDeleteTransaction={removeTransaction}
           />
         )}
         {screen === "cuentas" && (
@@ -1657,6 +1784,8 @@ function App() {
           initialAccountId={transactionModal.accountId}
           initialKind={transactionModal.kind}
           action={transactionModal.action}
+          editing={transactionModal.edit}
+          initialReceiptFile={sharedReceiptFile || undefined}
           onClose={() => setTransactionModal(null)}
           onSave={saveTransaction}
         />
@@ -1682,7 +1811,7 @@ function App() {
       {capitalTransferModal && (
         <CapitalTransferModal
           userId={profile?.id || "demo-owner"}
-          fromAccount={capitalTransferModal}
+          fromAccount={capitalTransferModal === "general" ? undefined : capitalTransferModal}
           accounts={accounts}
           transactions={transactions}
           onClose={() => setCapitalTransferModal(null)}
@@ -1750,6 +1879,8 @@ function App() {
         <SharedExpenseModal
           userId={profile?.id || "demo-owner"}
           members={sharedLedger.members}
+          accounts={accounts}
+          transactions={transactions}
           onClose={() => setSharedExpenseModalOpen(false)}
           onSave={saveSharedExpense}
         />
@@ -1863,6 +1994,8 @@ function Dashboard({
   onGoalHistory,
   onGoalCreate,
   onSeeAll,
+  onEditTransaction,
+  onDeleteTransaction,
 }: {
   totals: { income: number; expense: number; balance: number };
   showBalance: boolean;
@@ -1881,6 +2014,8 @@ function Dashboard({
   onGoalHistory: (goal: FinancialGoal) => void;
   onGoalCreate: () => void;
   onSeeAll: () => void;
+  onEditTransaction: (transaction: Transaction) => void;
+  onDeleteTransaction: (transaction: Transaction) => Promise<void>;
 }) {
   const [expenseWidget, setExpenseWidget] = useState<"bars" | "pie">(() =>
     localStorage.getItem(EXPENSE_WIDGET_STORAGE_KEY) === "pie" ? "pie" : "bars",
@@ -2142,6 +2277,8 @@ function Dashboard({
           categories={categories}
           receipts={receipts}
           accounts={accounts}
+          onEdit={onEditTransaction}
+          onDelete={onDeleteTransaction}
         />
       </section>
     </div>
@@ -2601,6 +2738,9 @@ function Movements({
   query,
   onQuery,
   onAdd,
+  onTransfer,
+  onEditTransaction,
+  onDeleteTransaction,
 }: {
   transactions: Transaction[];
   allTransactions: Transaction[];
@@ -2610,7 +2750,20 @@ function Movements({
   query: string;
   onQuery: (value: string) => void;
   onAdd: () => void;
+  onTransfer: () => void;
+  onEditTransaction: (transaction: Transaction) => void;
+  onDeleteTransaction: (transaction: Transaction) => Promise<void>;
 }) {
+  const [kindFilter, setKindFilter] = useState<"all" | TransactionKind | "transfer">("all");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const visibleTransactions = transactions.filter((transaction) => {
+    if (kindFilter === "transfer" && !transaction.is_transfer) return false;
+    if (kindFilter !== "all" && kindFilter !== "transfer" && (transaction.kind !== kindFilter || transaction.is_transfer)) return false;
+    if (dateFrom && transaction.occurred_on < dateFrom) return false;
+    if (dateTo && transaction.occurred_on > dateTo) return false;
+    return true;
+  });
   return (
     <section className="card full-card">
       <div className="section-heading movements-heading">
@@ -2618,9 +2771,10 @@ function Movements({
           <p className="eyebrow">HISTORIAL</p>
           <h3>Todos los movimientos</h3>
         </div>
-        <button className="compact-primary" onClick={onAdd}>
-          <Plus size={18} /> Añadir
-        </button>
+        <div className="movements-heading-actions">
+          <button className="secondary-button" onClick={onTransfer}><ArrowUpRight size={18} /> Pasar dinero</button>
+          <button className="compact-primary" onClick={onAdd}><Plus size={18} /> Añadir</button>
+        </div>
       </div>
       <label className="search-box">
         <Search size={18} />
@@ -2630,12 +2784,28 @@ function Movements({
           placeholder="Buscar por descripción o categoría"
         />
       </label>
+      <div className="movement-filters" aria-label="Filtros de movimientos">
+        <div className="movement-kind-filter">
+          {(["all", "expense", "income", "transfer"] as const).map((value) => (
+            <button key={value} type="button" className={kindFilter === value ? "active" : ""} onClick={() => setKindFilter(value)}>
+              {value === "all" ? "Todos" : value === "expense" ? "Gastos" : value === "income" ? "Ingresos" : "Traslados"}
+            </button>
+          ))}
+        </div>
+        <div className="movement-date-filter">
+          <label>Desde<input type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /></label>
+          <label>Hasta<input type="date" min={dateFrom || undefined} value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></label>
+          {(dateFrom || dateTo) && <button type="button" onClick={() => { setDateFrom(""); setDateTo(""); }}>Limpiar fechas</button>}
+        </div>
+      </div>
       <TransactionList
-        transactions={transactions}
+        transactions={visibleTransactions}
         allTransactions={allTransactions}
         categories={categories}
         receipts={receipts}
         accounts={accounts}
+        onEdit={onEditTransaction}
+        onDelete={onDeleteTransaction}
       />
     </section>
   );
@@ -3736,12 +3906,16 @@ function TransactionList({
   categories,
   receipts,
   accounts,
+  onEdit,
+  onDelete,
 }: {
   transactions: Transaction[];
   allTransactions?: Transaction[];
   categories: Category[];
   receipts: TransactionReceipt[];
   accounts: Account[];
+  onEdit: (transaction: Transaction) => void;
+  onDelete: (transaction: Transaction) => Promise<void>;
 }) {
   const [selected, setSelected] = useState<Transaction | null>(null);
   if (!transactions.length)
@@ -3806,6 +3980,14 @@ function TransactionList({
           category={categories.find((category) => category.id === selected.category_id)}
           receipt={receipts.find((receipt) => receipt.transaction_id === selected.id)}
           accounts={accounts}
+          onEdit={(transaction) => {
+            setSelected(null);
+            onEdit(transaction);
+          }}
+          onDelete={async (transaction) => {
+            await onDelete(transaction);
+            setSelected(null);
+          }}
           onClose={() => setSelected(null)}
         />
       )}
@@ -3820,6 +4002,8 @@ function TransactionDetailModal({
   category,
   receipt,
   accounts,
+  onEdit,
+  onDelete,
   onClose,
 }: {
   transaction: Transaction;
@@ -3828,9 +4012,14 @@ function TransactionDetailModal({
   category?: Category;
   receipt?: TransactionReceipt;
   accounts: Account[];
+  onEdit: (transaction: Transaction) => void;
+  onDelete: (transaction: Transaction) => Promise<void>;
   onClose: () => void;
 }) {
   useModalBehavior(onClose);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
   const pairedTransfer = transaction.transfer_group_id
     ? transactions.find(
         (item) =>
@@ -3877,6 +4066,47 @@ function TransactionDetailModal({
             <ReceiptButton receipt={receipt} />
           </div>
         )}
+        <div className="transaction-detail-actions">
+          {!transaction.is_transfer && (
+            <button type="button" className="secondary-button" onClick={() => onEdit(transaction)}>
+              <Pencil size={16} /> Editar movimiento
+            </button>
+          )}
+          {!confirmingDelete ? (
+            <button type="button" className="transaction-delete-button" onClick={() => setConfirmingDelete(true)}>
+              <Trash2 size={16} /> Eliminar {transaction.is_transfer ? "traslado" : "movimiento"}
+            </button>
+          ) : (
+            <div className="transaction-delete-confirm">
+              <p>
+                {transaction.is_transfer
+                  ? "Se eliminarán las dos partes del traslado y se corregirán ambos saldos."
+                  : "Esta acción eliminará el movimiento de forma permanente."}
+              </p>
+              {deleteError && <span className="form-error">{deleteError}</span>}
+              <div>
+                <button
+                  type="button"
+                  className="danger"
+                  disabled={deleteBusy}
+                  onClick={async () => {
+                    setDeleteBusy(true);
+                    setDeleteError("");
+                    try {
+                      await onDelete(transaction);
+                    } catch (reason) {
+                      setDeleteError(readableAppError(reason, "No pudimos eliminar el movimiento."));
+                      setDeleteBusy(false);
+                    }
+                  }}
+                >
+                  {deleteBusy ? "Eliminando…" : "Sí, eliminar"}
+                </button>
+                <button type="button" disabled={deleteBusy} onClick={() => setConfirmingDelete(false)}>Cancelar</button>
+              </div>
+            </div>
+          )}
+        </div>
       </section>
     </div>
   );
@@ -3939,6 +4169,8 @@ function TransactionModal({
   initialAccountId,
   initialKind,
   action,
+  editing,
+  initialReceiptFile,
   onClose,
   onSave,
 }: {
@@ -3949,29 +4181,32 @@ function TransactionModal({
   initialAccountId?: string;
   initialKind?: TransactionKind;
   action?: "add" | "withdraw";
+  editing?: Transaction;
+  initialReceiptFile?: File;
   onClose: () => void;
   onSave: (input: NewTransaction, receiptFile?: File) => Promise<void>;
 }) {
   const cameraInputRef = useRef<HTMLInputElement>(null),
     galleryInputRef = useRef<HTMLInputElement>(null),
     previewUrlRef = useRef("");
+  const requestedAccountId = editing?.account_id || initialAccountId;
   const defaultAccountId = accounts.some(
-    (account) => account.id === initialAccountId,
+    (account) => account.id === requestedAccountId,
   )
-    ? initialAccountId || ""
+    ? requestedAccountId || ""
     : accounts[0]?.id || "";
   const initialDraft = {
-    kind: initialKind || ("expense" as TransactionKind),
+    kind: editing?.kind || initialKind || ("expense" as TransactionKind),
     accountId: defaultAccountId,
-    categoryId: "",
-    amount: null as number | null,
-    description: "",
-    date: todayIso,
+    categoryId: editing?.category_id || "",
+    amount: editing?.amount ?? (null as number | null),
+    description: editing?.description || "",
+    date: editing?.occurred_on || todayIso,
     hadReceipt: false,
   };
   const { draft, patchDraft, clearDraft, discardDraft } = useFormDraft(
     userId,
-    `transaction:${action || "add"}:${initialAccountId || "general"}`,
+    editing ? `transaction:edit:${editing.id}` : `transaction:${action || "add"}:${initialAccountId || "general"}`,
     initialDraft,
   );
   const [receiptFile, setReceiptFile] = useState<File | null>(null),
@@ -3984,7 +4219,7 @@ function TransactionModal({
     [ocrProposal, setOcrProposal] = useState<ReceiptRecognitionProposal | null>(null),
     [ocrError, setOcrError] = useState(""),
     [step, setStep] = useState<"choose" | "form">(
-      initialKind || action ? "form" : "choose",
+      editing || initialKind || action ? "form" : "choose",
     );
   useModalBehavior(onClose);
   useEffect(() => {
@@ -3998,12 +4233,16 @@ function TransactionModal({
   const selectedAccount = accounts.find(
     (account) => account.id === draft.accountId,
   );
-  const modalEyebrow = action
+  const modalEyebrow = editing
+    ? "EDITAR MOVIMIENTO"
+    : action
     ? draft.kind === "income"
       ? "AGREGAR DINERO"
       : "RETIRAR DINERO"
     : "NUEVO REGISTRO";
-  const modalTitle = action
+  const modalTitle = editing
+    ? editing.description
+    : action
     ? draft.kind === "income"
       ? `Agregar dinero a ${selectedAccount?.name || "la cuenta"}`
       : `Retirar dinero de ${selectedAccount?.name || "la cuenta"}`
@@ -4031,6 +4270,12 @@ function TransactionModal({
     patchDraft("hadReceipt", true);
     void analyzeReceipt(file);
   }
+  useEffect(() => {
+    if (!initialReceiptFile || editing) return;
+    chooseReceipt(initialReceiptFile);
+    setStep("form");
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialReceiptFile]);
   async function analyzeReceipt(file: File) {
     setOcrBusy(true);
     setOcrProgress(0);
@@ -4112,7 +4357,7 @@ function TransactionModal({
       clearDraft();
     } catch (reason) {
       console.error("No se pudo guardar el movimiento", reason);
-      setSubmitError("No pudimos guardar el movimiento. Intenta de nuevo.");
+      setSubmitError(readableAppError(reason, "No pudimos guardar el movimiento. Intenta de nuevo."));
     } finally {
       setBusy(false);
     }
@@ -4241,7 +4486,7 @@ function TransactionModal({
               required
             />
           </label>
-          <fieldset className="receipt-fieldset">
+          {!editing && <fieldset className="receipt-fieldset">
             <legend>Comprobante (opcional)</legend>
             <p>
               Adjunta una captura: se procesa en este dispositivo y propone
@@ -4325,7 +4570,7 @@ function TransactionModal({
                 comprobante antes de guardar.
               </span>
             )}
-          </fieldset>
+          </fieldset>}
           {submitError && (
             <p className="form-error" role="alert">
               {submitError}
@@ -4337,11 +4582,12 @@ function TransactionModal({
               className="draft-discard-button"
               onClick={() => {
                 removeReceipt(false);
-                discardDraft();
+                if (editing) onClose();
+                else discardDraft();
               }}
               disabled={busy}
             >
-              Descartar
+              {editing ? "Cancelar" : "Descartar"}
             </button>
             <button
               className="primary-button"
@@ -4352,7 +4598,7 @@ function TransactionModal({
                 draft.amount <= 0
               }
             >
-              {busy ? "Guardando…" : "Guardar movimiento"}
+              {busy ? "Guardando…" : editing ? "Guardar cambios" : "Guardar movimiento"}
             </button>
           </div>
         </form>
@@ -5359,19 +5605,22 @@ function SharedGroupModal({ userId, contacts, onClose, onSave }: {
   </div>;
 }
 
-function SharedExpenseModal({ userId, members, onClose, onSave }: {
+function SharedExpenseModal({ userId, members, accounts, transactions, onClose, onSave }: {
   userId: string;
   members: SharedGroupMember[];
+  accounts: Account[];
+  transactions: Transaction[];
   onClose: () => void;
-  onSave: (input: { expense: Pick<SharedExpense, "title" | "description" | "amount" | "occurred_on" | "split_method" | "metadata">; allocations: Array<{ member_id: string; allocation_value: number }>; initialPayment: Pick<SharedExpensePayment, "member_id" | "amount" | "paid_on" | "note"> | null }) => Promise<void>;
+  onSave: (input: { expense: Pick<SharedExpense, "title" | "description" | "amount" | "occurred_on" | "split_method" | "metadata">; allocations: Array<{ member_id: string; allocation_value: number }>; initialPayment: Pick<SharedExpensePayment, "member_id" | "amount" | "paid_on" | "note"> | null; paidFromAccountId: string | null }) => Promise<void>;
 }) {
   const defaultPayer = members.find((member) => member.role === "admin")?.id || members[0]?.id || "";
-  const { draft, patchDraft, clearDraft, discardDraft } = useFormDraft(userId, "shared-expense", { title: "", description: "", amount: null as number | null, date: todayIso, method: "equal" as SharedSplitMethod, values: {} as Record<string, number | null>, payerId: defaultPayer });
+  const { draft, patchDraft, clearDraft, discardDraft } = useFormDraft(userId, "shared-expense", { title: "", description: "", amount: null as number | null, date: todayIso, method: "equal" as SharedSplitMethod, values: {} as Record<string, number | null>, payerId: defaultPayer, accountId: accounts[0]?.id || "" });
   const [receiptFile, setReceiptFile] = useState<File | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState("");
   useModalBehavior(onClose);
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (!draft.title.trim() || !draft.amount || !members.length) return;
+    if (draft.payerId && !draft.accountId) { setError("Selecciona la cuenta desde la que se pagó el gasto."); return; }
     const allocations = members.map((member) => ({ member_id: member.id, allocation_value: draft.method === "equal" ? 1 : draft.values[member.id] || 0 }));
     const allocationTotal = allocations.reduce((sum, item) => sum + item.allocation_value, 0);
     if (draft.method !== "equal" && allocations.some((item) => item.allocation_value < 0)) return;
@@ -5411,6 +5660,7 @@ function SharedExpenseModal({ userId, members, onClose, onSave }: {
               note: "Pago inicial del gasto",
             }
           : null,
+        paidFromAccountId: draft.payerId ? draft.accountId : null,
       });
       clearDraft();
     } catch (reason) { setError(reason instanceof Error ? reason.message : "No pudimos crear el gasto."); }
@@ -5422,6 +5672,7 @@ function SharedExpenseModal({ userId, members, onClose, onSave }: {
       <label>Concepto<input value={draft.title} onChange={(event) => patchDraft("title", event.target.value)} required /></label>
       <div className="form-grid"><label>Total<MoneyInput min={1} value={draft.amount} onValueChange={(value) => patchDraft("amount", value)} required /></label><label>Fecha<input type="date" value={draft.date} onChange={(event) => patchDraft("date", event.target.value)} required /></label></div>
       <label>Quién pagó el gasto<span className="select-wrap"><select value={draft.payerId} onChange={(event) => patchDraft("payerId", event.target.value)}><option value="">Pendiente: nadie ha pagado</option>{members.map((member) => <option key={member.id} value={member.id}>{member.display_name}</option>)}</select><ChevronDown /></span><small>{draft.payerId ? "Registraremos el total como pagado por esta persona." : "El gasto quedará pendiente de pago al comercio."}</small></label>
+      {draft.payerId && <label>El dinero salió de<span className="select-wrap"><select value={draft.accountId} onChange={(event) => patchDraft("accountId", event.target.value)} required><option value="">Selecciona una cuenta</option>{accounts.map((account) => <option key={account.id} value={account.id}>{account.name} · {money.format(accountBalance(account, transactions))}</option>)}</select><ChevronDown /></span><small>Se creará un solo egreso. Los pagos entre participantes no descontarán dinero otra vez.</small></label>}
       <label>Repartición<span className="select-wrap"><select value={draft.method} onChange={(event) => patchDraft("method", event.target.value as SharedSplitMethod)}><option value="equal">Partes iguales</option><option value="percentage">Porcentaje</option><option value="shares">Participaciones</option><option value="fixed">Valores fijos</option></select><ChevronDown /></span></label>
       {draft.method !== "equal" && <div className="allocation-grid">{members.map((member) => <label key={member.id}>{member.display_name}{draft.method === "fixed" ? <MoneyInput min={0} value={draft.values[member.id] ?? null} onValueChange={(value) => patchDraft("values", { ...draft.values, [member.id]: value })} /> : <input type="number" min="0" step="0.01" value={draft.values[member.id] ?? ""} onChange={(event) => patchDraft("values", { ...draft.values, [member.id]: Number(event.target.value) })} />}</label>)}</div>}
       <label>Descripción<textarea value={draft.description} onChange={(event) => patchDraft("description", event.target.value)} /></label>
@@ -5467,7 +5718,7 @@ function CapitalTransferModal({
   onSave,
 }: {
   userId: string;
-  fromAccount: Account;
+  fromAccount?: Account;
   accounts: Account[];
   transactions: Transaction[];
   onClose: () => void;
@@ -5479,18 +5730,20 @@ function CapitalTransferModal({
     note: string | null;
   }) => Promise<void>;
 }) {
-  const destinations = accounts.filter((item) => item.id !== fromAccount.id);
+  const initialSource = fromAccount?.id || accounts[0]?.id || "";
   const { draft, patchDraft, clearDraft, discardDraft } = useFormDraft(
     userId,
-    `capital-transfer:${fromAccount.id}`,
-    { destination: destinations[0]?.id || "", amount: null as number | null, date: todayIso, note: "" },
+    `capital-transfer:${fromAccount?.id || "general"}`,
+    { source: initialSource, destination: accounts.find((item) => item.id !== initialSource)?.id || "", amount: null as number | null, date: todayIso, note: "" },
   );
+  const selectedSource = fromAccount || accounts.find((item) => item.id === draft.source);
+  const destinations = accounts.filter((item) => item.id !== selectedSource?.id);
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
-  const available = accountBalance(fromAccount, transactions);
+  const available = selectedSource ? accountBalance(selectedSource, transactions) : 0;
   useModalBehavior(onClose);
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (!draft.destination || !draft.amount || draft.amount <= 0) return;
+    if (!selectedSource || !draft.destination || !draft.amount || draft.amount <= 0) return;
     if (draft.amount > available) {
       setError(`Capital disponible: ${money.format(available)}.`);
       return;
@@ -5499,7 +5752,7 @@ function CapitalTransferModal({
     setError("");
     try {
       await onSave({
-        from_account_id: fromAccount.id,
+        from_account_id: selectedSource.id,
         to_account_id: draft.destination,
         amount: draft.amount,
         occurred_on: draft.date,
@@ -5516,16 +5769,17 @@ function CapitalTransferModal({
     <div className="modal-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <section className="modal" role="dialog" aria-modal="true" aria-labelledby="capital-transfer-title">
         <div className="modal-header">
-          <div><p className="eyebrow">TRASLADO INTERNO</p><h3 id="capital-transfer-title">Distribuir capital</h3></div>
+          <div><p className="eyebrow">TRASLADO INTERNO</p><h3 id="capital-transfer-title">{fromAccount ? `Mover dinero desde ${fromAccount.name}` : "Pasar dinero entre cuentas"}</h3></div>
           <button type="button" className="icon-button" onClick={onClose}><X /></button>
         </div>
-        <div className="capital-available"><span>Disponible en Capital</span><b>{money.format(available)}</b></div>
+        <div className="capital-available"><span>Disponible en {selectedSource?.name || "la cuenta"}</span><b>{money.format(available)}</b></div>
         <form className="transaction-form" onSubmit={submit}>
+          {!fromAccount && <label>Cuenta de origen<span className="select-wrap"><select value={draft.source} onChange={(event) => { const source = event.target.value; patchDraft("source", source); patchDraft("destination", accounts.find((item) => item.id !== source)?.id || ""); }}><option value="">Selecciona una cuenta</option>{accounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}</select><ChevronDown /></span></label>}
           <label>Cuenta de destino<span className="select-wrap"><select value={draft.destination} onChange={(event) => patchDraft("destination", event.target.value)}>{destinations.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}</select><ChevronDown /></span></label>
           <div className="form-grid"><label>Monto<MoneyInput min={1} value={draft.amount} onValueChange={(value) => patchDraft("amount", value)} /></label><label>Fecha<input type="date" value={draft.date} onChange={(event) => patchDraft("date", event.target.value)} /></label></div>
           <label>Nota opcional<textarea value={draft.note} onChange={(event) => patchDraft("note", event.target.value)} /></label>
           {error && <p className="form-error" role="alert">{error}</p>}
-          <div className="draft-form-actions"><button type="button" className="draft-discard-button" onClick={discardDraft}>Descartar</button><button className="primary-button" disabled={busy || !draft.destination || !draft.amount}>{busy ? "Moviendo…" : "Mover capital"}</button></div>
+          <div className="draft-form-actions"><button type="button" className="draft-discard-button" onClick={discardDraft}>Descartar</button><button className="primary-button" disabled={busy || !selectedSource || !draft.destination || !draft.amount}>{busy ? "Moviendo…" : "Pasar dinero"}</button></div>
         </form>
       </section>
     </div>
