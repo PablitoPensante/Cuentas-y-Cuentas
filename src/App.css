@@ -4567,9 +4567,9 @@ textarea {
 .analytics-page { display: grid; gap: 1rem; }
 .analytics-hero { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .analytics-hero h3 { margin: 0.2rem 0; font-size: clamp(1.35rem, 3vw, 2rem); }
-.analytics-period { display: flex; gap: 0.45rem; padding: 0.3rem; border: 1px solid var(--border); border-radius: 14px; background: var(--panel-strong); }
+.analytics-period { display: flex; gap: 0.45rem; padding: 0.3rem; border: 1px solid var(--border); border-radius: 14px; background: var(--panel-raised); }
 .analytics-period button { min-height: 38px; padding: 0.5rem 0.8rem; border: 0; border-radius: 10px; color: var(--muted); background: transparent; }
-.analytics-period button.active { color: #07120d; background: var(--accent); font-weight: 800; }
+.analytics-period button.active { color: #06130d; background: var(--green); box-shadow: 0 5px 18px color-mix(in srgb, var(--green) 28%, transparent); font-weight: 800; }
 .analytics-custom-range { display: flex; align-items: end; gap: 0.85rem; flex-wrap: wrap; }
 .analytics-custom-range label { display: grid; gap: 0.35rem; min-width: 170px; color: var(--muted); font-size: 0.78rem; }
 .analytics-custom-range input { min-height: 43px; }
@@ -4578,16 +4578,16 @@ textarea {
 .analytics-legend { display: flex; gap: 0.85rem; flex-wrap: wrap; margin-bottom: 1.25rem; color: var(--muted); font-size: 0.75rem; }
 .analytics-legend span { display: inline-flex; align-items: center; gap: 0.35rem; }
 .analytics-legend i { width: 10px; height: 10px; border-radius: 3px; }
-.analytics-legend i.income-line { height: 3px; background: var(--accent); }
+.analytics-legend i.income-line { height: 3px; background: var(--green); }
 .trend-chart { position: relative; display: grid; align-items: end; gap: clamp(6px, 1.5vw, 18px); min-width: 620px; height: 360px; padding: 34px 10px 0; border-bottom: 1px solid var(--border); background: repeating-linear-gradient(to bottom, transparent 0, transparent 70px, color-mix(in srgb, var(--border) 60%, transparent) 71px); }
 .analytics-chart-card { overflow-x: auto; }
 .trend-line { position: absolute; z-index: 2; inset: 25px 14px 42px; width: calc(100% - 28px); height: calc(100% - 67px); overflow: visible; pointer-events: none; }
-.trend-line polyline { fill: none; stroke: var(--accent); stroke-width: 1.25; vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 300; stroke-dashoffset: 300; animation: draw-trend 1.1s ease forwards .25s; filter: drop-shadow(0 0 5px color-mix(in srgb, var(--accent) 55%, transparent)); }
-.trend-line circle { fill: var(--accent); stroke: var(--panel); stroke-width: .6; vector-effect: non-scaling-stroke; opacity: 0; animation: reveal-point .25s ease forwards .9s; }
+.trend-line polyline { fill: none; stroke: var(--green); stroke-width: 1.25; vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 300; stroke-dashoffset: 300; animation: draw-trend 1.1s ease forwards .25s; filter: drop-shadow(0 0 5px color-mix(in srgb, var(--green) 55%, transparent)); }
+.trend-line circle { fill: var(--green); stroke: var(--panel); stroke-width: .6; vector-effect: non-scaling-stroke; opacity: 0; animation: reveal-point .25s ease forwards .9s; }
 .trend-column { position: relative; z-index: 1; display: grid; grid-template-rows: 20px 1fr 32px; align-items: end; height: 100%; text-align: center; }
-.trend-column > b { align-self: start; color: var(--text); font-size: 0.68rem; opacity: 0; animation: rise-label .35s ease forwards calc(var(--delay) + .35s); }
+.trend-column > b { align-self: start; color: var(--ink); font-size: 0.68rem; opacity: 0; animation: rise-label .35s ease forwards calc(var(--delay) + .35s); }
 .trend-column > span { align-self: center; color: var(--muted); font-size: 0.67rem; text-transform: capitalize; }
-.trend-bar { display: flex; flex-direction: column-reverse; width: min(52px, 70%); height: 100%; margin: 0 auto; border-radius: 10px 10px 3px 3px; overflow: hidden; background: color-mix(in srgb, var(--panel-strong) 78%, transparent); transform-origin: bottom; transform: scaleY(0); animation: grow-bar .65s cubic-bezier(.2,.8,.2,1) forwards var(--delay); }
+.trend-bar { display: flex; flex-direction: column-reverse; width: min(52px, 70%); height: 100%; margin: 0 auto; border-radius: 10px 10px 3px 3px; overflow: hidden; background: color-mix(in srgb, var(--panel-raised) 78%, transparent); transform-origin: bottom; transform: scaleY(0); animation: grow-bar .65s cubic-bezier(.2,.8,.2,1) forwards var(--delay); }
 .trend-bar i { display: block; min-height: 0; transition: filter .2s ease; }
 .trend-bar:hover i { filter: brightness(1.18); }
 .analytics-table-wrap { overflow-x: auto; }
