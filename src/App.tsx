@@ -2029,6 +2029,8 @@ function Dashboard({
     balance: accountBalance(account, transactions),
     isSavings: savingsAccountIds.has(account.id),
   }));
+  const regularAccountBreakdown = accountBreakdown.filter((account) => !account.isSavings);
+  const savingsPocketBreakdown = accountBreakdown.filter((account) => account.isSavings);
   const availableBalance = accountBreakdown
     .filter((account) => !account.isSavings)
     .reduce((sum, account) => sum + account.balance, 0);
@@ -2109,18 +2111,27 @@ function Dashboard({
           onClick={() => setBalanceBreakdownOpen((current) => !current)}
           aria-expanded={balanceBreakdownOpen}
         >
-          <span>Distribución por cuentas</span>
+          <span>Distribución del dinero</span>
           <ChevronDown className={balanceBreakdownOpen ? "open" : ""} size={18} />
         </button>
         {balanceBreakdownOpen && (
           <div className="balance-breakdown">
-            {accountBreakdown.map((account) => (
+            <p className="balance-breakdown-heading">Cuentas disponibles</p>
+            {regularAccountBreakdown.map((account) => (
               <div key={account.id}>
                 <i style={{ background: account.color }} aria-hidden="true" />
                 <span>
                   <b>{account.name}</b>
-                  <small>{account.isSavings ? "Ahorro reservado" : account.kind === "cash" ? "Efectivo" : account.kind === "pocket" ? "Bolsillo" : "Cuenta"}</small>
+                  <small>{account.kind === "cash" ? "Efectivo" : account.kind === "pocket" ? "Bolsillo disponible" : "Cuenta"}</small>
                 </span>
+                <strong>{showBalance ? money.format(account.balance) : "••••••"}</strong>
+              </div>
+            ))}
+            {savingsPocketBreakdown.length > 0 && <p className="balance-breakdown-heading savings">Bolsillos y ahorros reservados</p>}
+            {savingsPocketBreakdown.map((account) => (
+              <div key={account.id} className="savings-pocket-row">
+                <i style={{ background: account.color }} aria-hidden="true" />
+                <span><b>{account.name}</b><small>Dinero reservado</small></span>
                 <strong>{showBalance ? money.format(account.balance) : "••••••"}</strong>
               </div>
             ))}

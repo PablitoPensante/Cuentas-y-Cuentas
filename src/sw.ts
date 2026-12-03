@@ -6,6 +6,12 @@ declare let self: ServiceWorkerGlobalScope & { __WB_MANIFEST: Array<unknown> };
 precacheAndRoute(self.__WB_MANIFEST);
 cleanupOutdatedCaches();
 
+// `registerType: "prompt"` keeps a new version waiting until the user accepts
+// the update. The UI sends this message from "Actualizar ahora".
+self.addEventListener("message", (event) => {
+  if (event.data?.type === "SKIP_WAITING") void self.skipWaiting();
+});
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);

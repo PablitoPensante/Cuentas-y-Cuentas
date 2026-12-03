@@ -1689,6 +1689,25 @@ textarea:focus {
   gap: 8px;
   margin: -10px 0 22px;
 }
+.balance-breakdown-heading {
+  grid-column: 1 / -1;
+  margin: 2px 2px 0;
+  color: #8fb9a6;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.balance-breakdown-heading.savings {
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid #72daa61f;
+  color: #71d9db;
+}
+.balance-breakdown > div.savings-pocket-row {
+  border-color: #42dce12b;
+  background: #07191a90;
+}
 .balance-breakdown > div {
   display: grid;
   grid-template-columns: 10px minmax(0, 1fr) auto;
