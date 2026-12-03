@@ -399,6 +399,7 @@ function Login({
 }
 
 function AppLock({ email, onUnlock }: { email: string; onUnlock: () => void }) {
+  const autoPromptedRef = useRef(false);
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -417,11 +418,28 @@ function AppLock({ email, onUnlock }: { email: string; onUnlock: () => void }) {
     setBusy(false);
     if (authError) setError("No pudimos validar la huella, PIN o clave del dispositivo."); else onUnlock();
   }
+  useEffect(() => {
+    if (!supabase || autoPromptedRef.current || !("PublicKeyCredential" in window)) return;
+    autoPromptedRef.current = true;
+    const timer = window.setTimeout(() => {
+      setBusy(true);
+      setError("");
+      void supabase!.auth.signInWithPasskey().then(({ error: authError }) => {
+        setBusy(false);
+        if (authError) {
+          setError("La verificación automática se canceló. Puedes intentarlo otra vez o usar tu contraseña.");
+        } else {
+          onUnlock();
+        }
+      });
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [onUnlock]);
   return <div className="app-lock" role="dialog" aria-modal="true" aria-labelledby="app-lock-title"><section className="app-lock-card">
     <Fingerprint size={34} />
     <p className="eyebrow">ACCESO RÁPIDO</p><h2 id="app-lock-title">Confirma que eres tú</h2>
     <p className="muted">{email}. Tus datos siguen cargados y ningún borrador se pierde.</p>
-    <button className="primary-button" type="button" onClick={() => void unlockWithPasskey()} disabled={busy}><Fingerprint size={18} /> Huella, rostro o PIN</button>
+    <button className="primary-button" type="button" onClick={() => void unlockWithPasskey()} disabled={busy}><Fingerprint size={18} /> {busy ? "Esperando al dispositivo…" : "Huella, rostro o PIN"}</button>
     <form onSubmit={unlockWithPassword}><label>O usa tu contraseña<input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required /></label><button className="secondary-button" disabled={busy || !password}>Desbloquear</button></form>
     {error && <p className="form-error" role="alert">{error}</p>}
   </section></div>;
