@@ -2929,7 +2929,7 @@ function Movements({
     return true;
   });
   return (
-    <section className="card full-card">
+    <section className="card full-card movements-card">
       <div className="section-heading movements-heading">
         <div>
           <p className="eyebrow">HISTORIAL</p>

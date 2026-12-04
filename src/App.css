@@ -716,7 +716,7 @@ textarea:focus {
   background: linear-gradient(135deg, color-mix(in srgb, var(--green) 11%, var(--panel-raised)), var(--panel-raised));
 }
 .transaction-day-header span { color: var(--muted); font-size: 0.7rem; font-weight: 700; }
-.transaction-day-header h4 { margin: 0.2rem 0 0; color: var(--ink); font-size: clamp(1.15rem, 2.5vw, 1.55rem); line-height: 1.15; text-transform: capitalize; }
+.transaction-day-header h4 { margin: 0.2rem 0 0; color: var(--ink); font-size: clamp(1.15rem, 2.5vw, 1.55rem); line-height: 1.15; }
 .transaction-day-summary { display: flex; align-items: center; justify-content: flex-end; gap: 0.45rem; flex-wrap: wrap; }
 .transaction-day-summary span { padding: 0.35rem 0.55rem; border-radius: 9px; font-size: 0.72rem; }
 .transaction-day-summary .income { color: var(--green); background: color-mix(in srgb, var(--green) 12%, transparent); }
@@ -4577,21 +4577,34 @@ textarea {
 .movement-date-filter input { min-height: 40px; }
 
 @media (max-width: 620px) {
-  .movements-heading-actions { width: 100%; }
-  .movements-heading-actions > button { flex: 1; justify-content: center; }
+  .movements-card { min-height: 0; padding: 1rem 1rem calc(5.5rem + env(safe-area-inset-bottom)); border-radius: 22px; }
+  .movements-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.75rem; margin-bottom: 0.85rem; }
+  .movements-heading h3 { max-width: none; margin-top: 0.15rem; font-size: 1.25rem; line-height: 1.12; }
+  .movements-heading-actions { width: auto; }
+  .movements-heading-actions > button { min-height: 42px; flex: none; justify-content: center; padding-inline: 0.9rem; white-space: nowrap; }
+  .movements-card .search-box { margin-bottom: 0.7rem; }
+  .movements-card .search-box input { min-height: 48px; padding-block: 0.65rem; font-size: 0.86rem; }
+  .movement-filters { gap: 0.65rem; margin: 0.7rem 0 0.9rem; padding: 0.65rem; border-radius: 14px; }
   .accounts-heading-actions { width: 100%; display: grid; grid-template-columns: 1fr 1fr; }
   .accounts-heading-actions > button { justify-content: center; }
   .movement-kind-filter { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .movement-kind-filter button { min-height: 42px; padding: 0.45rem 0.3rem; font-size: 0.78rem; }
   .movement-date-filter { display: grid; grid-template-columns: 1fr 1fr; }
+  .movement-date-filter label { min-width: 0; }
+  .movement-date-filter input { width: 100%; min-width: 0; min-height: 42px; height: 42px; padding: 0.4rem 0.55rem; font-size: 16px; }
   .movement-date-filter button { grid-column: 1 / -1; }
   .transaction-timeline { gap: 0.85rem; }
   .transaction-day { border-radius: 16px; }
   .transaction-day-header { align-items: flex-start; padding: 0.85rem; flex-direction: column; gap: 0.6rem; }
-  .transaction-day-header h4 { font-size: 1.2rem; }
+  .transaction-day-header h4 { font-size: 1.15rem; }
   .transaction-day-summary { width: 100%; justify-content: flex-start; }
   .transaction-day-list { padding-inline: 0.55rem; }
   .transaction-day-list .transaction-row { grid-template-columns: 38px minmax(0, 1fr) auto; gap: 9px; }
   .transaction-day-list .transaction-icon { width: 36px; height: 36px; border-radius: 12px; }
+}
+@media (max-width: 390px) {
+  .movements-heading { grid-template-columns: 1fr; }
+  .movements-heading-actions, .movements-heading-actions > button { width: 100%; }
 }
 .app-lock {
   position: fixed;
