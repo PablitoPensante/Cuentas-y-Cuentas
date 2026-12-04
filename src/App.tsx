@@ -2967,6 +2967,7 @@ function Movements({
         categories={categories}
         receipts={receipts}
         accounts={accounts}
+        groupByDate
         onEdit={onEditTransaction}
         onDelete={onDeleteTransaction}
       />
@@ -4093,6 +4094,7 @@ function TransactionList({
   categories,
   receipts,
   accounts,
+  groupByDate = false,
   onEdit,
   onDelete,
 }: {
@@ -4101,6 +4103,7 @@ function TransactionList({
   categories: Category[];
   receipts: TransactionReceipt[];
   accounts: Account[];
+  groupByDate?: boolean;
   onEdit: (transaction: Transaction) => void;
   onDelete: (transaction: Transaction) => Promise<void>;
 }) {
@@ -4109,12 +4112,18 @@ function TransactionList({
     return (
       <EmptyState text="Aún no hay movimientos. Registra el primero cuando quieras." />
     );
-  return (
-    <div className="transaction-list">
-      {transactions.map((item) => {
+  const groupedByDate = new Map<string, Transaction[]>();
+  transactions.forEach((item) => {
+    const group = groupedByDate.get(item.occurred_on) || [];
+    group.push(item);
+    groupedByDate.set(item.occurred_on, group);
+  });
+  const dateGroups = Array.from(groupedByDate, ([date, items]) => ({ date, items }));
+  const renderTransaction = (item: Transaction) => {
         const category = categories.find(
           (value) => value.id === item.category_id,
         );
+        const account = accounts.find((value) => value.id === item.account_id);
         const receipt = receipts.find(
           (value) => value.transaction_id === item.id,
         );
@@ -4145,8 +4154,10 @@ function TransactionList({
             <div>
               <b>{item.description}</b>
               <small>
-                {item.is_transfer ? "Traslado interno" : category?.name || "Sin categoría"} ·{" "}
-                {shortDate.format(toDate(item.occurred_on))}
+                {item.is_transfer ? "Traslado interno" : category?.name || "Sin categoría"}
+                {groupByDate
+                  ? account?.name ? ` · ${account.name}` : ""
+                  : ` · ${shortDate.format(toDate(item.occurred_on))}`}
               </small>
             </div>
             <div className="transaction-tail">
@@ -4158,7 +4169,31 @@ function TransactionList({
             </div>
           </div>
         );
-      })}
+      };
+  return (
+    <div className={`transaction-list ${groupByDate ? "transaction-timeline" : ""}`}>
+      {groupByDate
+        ? dateGroups.map((group) => {
+            const income = group.items.filter((item) => item.kind === "income" && !item.is_transfer).reduce((sum, item) => sum + item.amount, 0);
+            const expense = group.items.filter((item) => item.kind === "expense" && !item.is_transfer).reduce((sum, item) => sum + item.amount, 0);
+            const dateLabel = new Intl.DateTimeFormat("es-CO", { day: "numeric", month: "long", year: "numeric" }).format(toDate(group.date));
+            return (
+              <section className="transaction-day" key={group.date} aria-labelledby={`day-${group.date}`}>
+                <header className="transaction-day-header">
+                  <div>
+                    <span>{group.items.length} movimiento{group.items.length === 1 ? "" : "s"}</span>
+                    <h4 id={`day-${group.date}`}>{dateLabel}</h4>
+                  </div>
+                  <div className="transaction-day-summary" aria-label={`Resumen del ${dateLabel}`}>
+                    {income > 0 && <span className="income">+{money.format(income)}</span>}
+                    {expense > 0 && <span className="expense">−{money.format(expense)}</span>}
+                  </div>
+                </header>
+                <div className="transaction-day-list">{group.items.map(renderTransaction)}</div>
+              </section>
+            );
+          })
+        : transactions.map(renderTransaction)}
       {selected && (
         <TransactionDetailModal
           transaction={selected}

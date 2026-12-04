@@ -699,6 +699,30 @@ textarea:focus {
 .transaction-list {
   display: grid;
 }
+.transaction-timeline { gap: 1.15rem; }
+.transaction-day {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
+}
+.transaction-day-header {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem 1.1rem;
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--green) 11%, var(--panel-raised)), var(--panel-raised));
+}
+.transaction-day-header span { color: var(--muted); font-size: 0.7rem; font-weight: 700; }
+.transaction-day-header h4 { margin: 0.2rem 0 0; color: var(--ink); font-size: clamp(1.15rem, 2.5vw, 1.55rem); line-height: 1.15; text-transform: capitalize; }
+.transaction-day-summary { display: flex; align-items: center; justify-content: flex-end; gap: 0.45rem; flex-wrap: wrap; }
+.transaction-day-summary span { padding: 0.35rem 0.55rem; border-radius: 9px; font-size: 0.72rem; }
+.transaction-day-summary .income { color: var(--green); background: color-mix(in srgb, var(--green) 12%, transparent); }
+.transaction-day-summary .expense { color: var(--red); background: color-mix(in srgb, var(--red) 12%, transparent); }
+.transaction-day-list { padding: 0 0.85rem; }
+.transaction-day-list .transaction-row:last-child { border-bottom: 0; }
 .transaction-row {
   display: grid;
   grid-template-columns: 42px minmax(0, 1fr) auto;
@@ -4560,6 +4584,14 @@ textarea {
   .movement-kind-filter { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .movement-date-filter { display: grid; grid-template-columns: 1fr 1fr; }
   .movement-date-filter button { grid-column: 1 / -1; }
+  .transaction-timeline { gap: 0.85rem; }
+  .transaction-day { border-radius: 16px; }
+  .transaction-day-header { align-items: flex-start; padding: 0.85rem; flex-direction: column; gap: 0.6rem; }
+  .transaction-day-header h4 { font-size: 1.2rem; }
+  .transaction-day-summary { width: 100%; justify-content: flex-start; }
+  .transaction-day-list { padding-inline: 0.55rem; }
+  .transaction-day-list .transaction-row { grid-template-columns: 38px minmax(0, 1fr) auto; gap: 9px; }
+  .transaction-day-list .transaction-icon { width: 36px; height: 36px; border-radius: 12px; }
 }
 .app-lock {
   position: fixed;
