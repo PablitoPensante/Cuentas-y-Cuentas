@@ -2,6 +2,7 @@ import { supabase } from "../lib/supabase";
 import { MAX_COP_AMOUNT } from "../lib/money";
 import type {
   Account,
+  ArchivedAccount,
   Category,
   ExcelMapping,
   ExcelModel,
@@ -700,12 +701,63 @@ export async function updateCategory(
   return data as Category;
 }
 
+const ACCOUNT_COLUMNS = "id,name,kind,opening_balance,color,icon,is_active,sort_order";
+
+function mapAccountRow<T extends { opening_balance: unknown; sort_order: unknown }>(row: T) {
+  return {
+    ...row,
+    opening_balance: Number(row.opening_balance),
+    sort_order: Number(row.sort_order),
+  };
+}
+
+/** Soft delete. The accounts_track_deactivation trigger stamps deactivated_at = now(). */
 export async function deactivateAccount(id: string) {
   const { error } = await client()
     .from("accounts")
     .update({ is_active: false })
     .eq("id", id);
   if (error) throw error;
+}
+
+/** The user's removed accounts, most recently removed first. */
+export async function listArchivedAccounts(): Promise<ArchivedAccount[]> {
+  const userId = await currentUserId();
+  const result = await client()
+    .from("accounts")
+    .select(`${ACCOUNT_COLUMNS},deactivated_at`)
+    .eq("user_id", userId)
+    .eq("is_active", false)
+    .order("deactivated_at", { ascending: false, nullsFirst: false })
+    .order("created_at", { ascending: false });
+  if (!result.error)
+    return (result.data || []).map(mapAccountRow) as ArchivedAccount[];
+  // 42703: deactivated_at does not exist yet (migration pending).
+  if (result.error.code !== "42703") throw result.error;
+  const { data, error } = await client()
+    .from("accounts")
+    .select(ACCOUNT_COLUMNS)
+    .eq("user_id", userId)
+    .eq("is_active", false)
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+  return (data || []).map((row) => ({
+    ...mapAccountRow(row),
+    deactivated_at: null,
+  })) as ArchivedAccount[];
+}
+
+/** Reactivates a removed account and places it last (sort_order = max + 1). */
+export async function restoreAccount(id: string): Promise<Account> {
+  const { data, error } = await client()
+    .rpc("restore_account", { p_account_id: id })
+    .select(ACCOUNT_COLUMNS)
+    .single();
+  if (error) throw error;
+  return mapAccountRow(data as Record<string, unknown> & {
+    opening_balance: unknown;
+    sort_order: unknown;
+  }) as unknown as Account;
 }
 
 export async function reorderAccounts(accountIds: string[]): Promise<void> {

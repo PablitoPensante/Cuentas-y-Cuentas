@@ -9,6 +9,10 @@ export type Account = {
   is_active: boolean;
   sort_order: number;
 };
+/** A removed account (is_active = false). deactivated_at is null if removed before it was tracked. */
+export type ArchivedAccount = Account & {
+  deactivated_at: string | null;
+};
 export type Category = {
   id: string;
   name: string;

@@ -852,6 +852,66 @@ textarea:focus {
   color: #87928f;
   font-size: 13px;
 }
+.empty-state-rich {
+  padding: 18px 12px;
+  text-align: center;
+}
+.empty-state-rich > svg {
+  width: 44px;
+  height: 44px;
+  padding: 11px;
+  border-radius: 15px;
+  color: var(--green);
+  background: var(--mint);
+}
+.empty-state-rich h4 {
+  margin: 4px 0 0;
+  color: var(--ink);
+  font: 800 17px Manrope;
+  letter-spacing: -0.02em;
+}
+.empty-state-rich > span {
+  max-width: 34ch;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.empty-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 8px;
+}
+.empty-state-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--green);
+  font-weight: 800;
+  font-size: 13px;
+  cursor: pointer;
+}
+.balance-breakdown-empty {
+  grid-column: 1 / -1;
+  margin: 2px;
+  color: inherit;
+  opacity: 0.8;
+  font-size: 13px;
+  line-height: 1.5;
+}
+@media (max-width: 520px) {
+  .empty-state-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .empty-state-actions .compact-primary {
+    justify-content: center;
+  }
+}
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -3987,9 +4047,134 @@ textarea {
   color: #f0d6d8;
   font-size: 11px;
 }
-.deactivate-confirm button:first-of-type {
+.deactivate-confirm button.deactivate-confirm-danger {
   background: #b7414d;
   color: white;
+}
+.deactivate-confirm {
+  flex-wrap: wrap;
+}
+.deactivate-confirm button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.deactivate-confirm-copy {
+  display: grid;
+  gap: 5px;
+  flex: 1 1 220px;
+  min-width: 0;
+  margin-right: auto;
+}
+.deactivate-confirm-copy span {
+  line-height: 1.45;
+}
+.deactivate-confirm .deactivate-confirm-balance {
+  font-weight: 700;
+}
+.deactivate-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.deactivate-confirm button.deactivate-confirm-transfer {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--green);
+  color: var(--page);
+  font-weight: 800;
+}
+.accounts-history-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.accounts-history-badge {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  display: grid;
+  place-items: center;
+  border: 2px solid var(--panel);
+  border-radius: 999px;
+  background: var(--green);
+  color: var(--page);
+  font: 800 10px/1 Manrope;
+}
+.archived-account-row {
+  display: grid;
+  grid-template-columns: 43px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+}
+.archived-account-row .goal-history-copy b {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.archived-account-row .goal-history-meta {
+  flex-wrap: wrap;
+  margin-top: 4px;
+  gap: 4px 9px;
+}
+.archived-account-row .goal-history-meta small {
+  color: var(--muted);
+}
+.archived-account-row > strong {
+  font: 800 15px Manrope;
+  color: var(--ink);
+}
+.archived-account-row > .secondary-button {
+  padding: 9px 13px;
+}
+.archived-name-conflict {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: var(--soft);
+}
+.archived-name-conflict p {
+  margin: 0;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.archived-name-conflict .secondary-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  justify-self: start;
+}
+@media (max-width: 620px) {
+  .accounts-heading-actions.has-history {
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .accounts-heading-actions.has-history > .accounts-history-button {
+    padding-inline: 12px;
+  }
+  .goal-history-row.archived-account-row {
+    grid-template-columns: 43px minmax(0, 1fr) auto;
+    align-items: center;
+  }
+  .archived-account-row > .secondary-button {
+    grid-column: 1 / -1;
+  }
+  .deactivate-confirm-actions {
+    width: 100%;
+  }
+  .deactivate-confirm-actions button {
+    flex: 1 1 auto;
+  }
 }
 .color-input {
   height: 48px;

@@ -46,6 +46,10 @@ create table public.accounts (
   color text not null default '#0f6a52',
   icon text not null default 'wallet',
   is_active boolean not null default true,
+  -- Set when the account is removed (is_active = false); null while active.
+  -- Maintained by the accounts_track_deactivation trigger
+  -- (migration 20261203010000_account_archive_history.sql).
+  deactivated_at timestamptz,
   created_at timestamptz not null default now(),
   unique (user_id, name)
 );

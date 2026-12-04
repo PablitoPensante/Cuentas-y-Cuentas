@@ -15,6 +15,7 @@ import {
   Fingerprint,
   Gamepad2,
   GripVertical,
+  History,
   HandCoins,
   Image,
   Landmark,
@@ -41,6 +42,7 @@ import { supabase, supabaseConfigured } from "./lib/supabase";
 import { demoAccounts, demoCategories, demoTransactions } from "./data/demo";
 import type {
   Account,
+  ArchivedAccount,
   Category,
   ExcelModel,
   FinancialGoal,
@@ -77,6 +79,8 @@ import {
   createCategory,
   createSignedReceiptUrl,
   deactivateAccount,
+  listArchivedAccounts,
+  restoreAccount,
   deleteTransaction,
   deleteManagedProfile,
   deleteSharedExpense,
@@ -190,6 +194,8 @@ function readableAppError(reason: unknown, fallback: string) {
     return "Tu sesión no tiene permiso para realizar esta operación. Revisa las políticas de seguridad de Supabase.";
   if (value?.code === "23505")
     return "Ya existe un registro con ese nombre en tu perfil.";
+  if (value?.code === "PGRST202" || value?.code === "42703")
+    return "Falta aplicar las últimas migraciones de Supabase (npm run db:migrate).";
   if (/fetch|network|connection/i.test(value?.message || ""))
     return "No pudimos comunicarnos con Supabase. Revisa la conexión e inténtalo de nuevo.";
   return value?.message || fallback;
@@ -257,6 +263,7 @@ function Login({
       sessionStorage.removeItem("cuentas:just-authenticated");
       setMessage("No pudimos iniciar sesión. Revisa el correo y la contraseña.");
     } else {
+      persistLastActivity(Date.now());
       localStorage.setItem("cuentas:last-email", email.trim().toLowerCase());
     }
   }
@@ -274,6 +281,8 @@ function Login({
           ? "El acceso con huella aún no está habilitado en Supabase."
           : "No pudimos validar la huella o clave del dispositivo.",
       );
+    } else {
+      persistLastActivity(Date.now());
     }
   }
   return (
@@ -383,6 +392,48 @@ function Login({
   );
 }
 
+const INACTIVITY_LOCK_MS = 5 * 60 * 1000;
+const INACTIVITY_CHECK_INTERVAL_MS = 15_000;
+const ACTIVITY_THROTTLE_MS = 1_000;
+// sessionStorage: survives a reload (Ctrl + R) but not closing the tab.
+const LAST_ACTIVITY_KEY = "cuentas:last-activity";
+const ACTIVITY_PERSIST_INTERVAL_MS = 10_000;
+
+function persistLastActivity(time: number) {
+  try {
+    sessionStorage.setItem(LAST_ACTIVITY_KEY, String(time));
+  } catch {
+    // Storage unavailable (private mode, quota): the app just locks on reload.
+  }
+}
+
+function readPersistedLastActivity(): number | null {
+  try {
+    const raw = sessionStorage.getItem(LAST_ACTIVITY_KEY);
+    if (!raw) return null;
+    const value = Number(raw);
+    return Number.isFinite(value) && value > 0 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function clearPersistedLastActivity() {
+  try {
+    sessionStorage.removeItem(LAST_ACTIVITY_KEY);
+  } catch {
+    // Nothing to clear if storage is unavailable.
+  }
+}
+const ACTIVITY_EVENTS = [
+  "pointerdown",
+  "pointermove",
+  "keydown",
+  "wheel",
+  "touchstart",
+  "scroll",
+] as const;
+
 function AppLock({ userId, email, onUnlock }: { userId: string; email: string; onUnlock: () => void }) {
   const autoPromptedRef = useRef(false);
   const [password, setPassword] = useState("");
@@ -465,6 +516,8 @@ function App() {
       useState<TransactionModalPreset | null>(null),
     [sharedReceiptFile, setSharedReceiptFile] = useState<File | null>(null),
     [accountModal, setAccountModal] = useState<Account | "new" | null>(null),
+    [archivedAccounts, setArchivedAccounts] = useState<ArchivedAccount[]>([]),
+    [archivedAccountsOpen, setArchivedAccountsOpen] = useState(false),
     [capitalTransferModal, setCapitalTransferModal] = useState<Account | "general" | null>(null);
   const [goalEntryModal, setGoalEntryModal] = useState<FinancialGoal | null>(
       null,
@@ -485,6 +538,8 @@ function App() {
   const receiptLoadRequestRef = useRef(0);
   const profileMenuRef = useRef<HTMLDivElement>(null);
   const hiddenAtRef = useRef(0);
+  // Set to Date.now() when the inactivity effect starts and on every unlock.
+  const lastActivityRef = useRef(0);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.style.colorScheme = theme;
@@ -553,6 +608,8 @@ function App() {
       setSharedLedger(null);
       setProfile(null);
       setExcelModel(null);
+      setArchivedAccounts([]);
+      setArchivedAccountsOpen(false);
     }
 
     function applySession(userId: string | null, email: string | null = null) {
@@ -564,6 +621,7 @@ function App() {
       setAuthEmail(email);
 
       if (!userId) {
+        clearPersistedLastActivity();
         setAuthUserId(null);
         setGlobalNotice("");
         clearPrivateData();
@@ -574,7 +632,20 @@ function App() {
       if (userChanged) {
         const justAuthenticated = sessionStorage.getItem("cuentas:just-authenticated") === "1";
         sessionStorage.removeItem("cuentas:just-authenticated");
-        setAppLocked(!justAuthenticated);
+        let shouldLock = false;
+        if (!justAuthenticated) {
+          // Restored session (reload, new tab, reopened browser): only skip the
+          // lock when this tab had activity less than INACTIVITY_LOCK_MS ago.
+          const lastActivity = readPersistedLastActivity();
+          shouldLock =
+            lastActivity === null || Date.now() - lastActivity >= INACTIVITY_LOCK_MS;
+        }
+        if (!shouldLock) {
+          const now = Date.now();
+          lastActivityRef.current = now;
+          hiddenAtRef.current = document.hidden ? now : 0;
+        }
+        setAppLocked(shouldLock);
         clearPrivateData();
         setLoading(true);
         setAuthUserId(userId);
@@ -614,14 +685,58 @@ function App() {
     };
   }, []);
   useEffect(() => {
-    if (!authenticated || demoMode) return;
-    const onVisibility = () => {
-      if (document.hidden) hiddenAtRef.current = Date.now();
-      else if (hiddenAtRef.current && Date.now() - hiddenAtRef.current > 30_000) setAppLocked(true);
+    // While locked, the lock screen is already visible: nothing to evaluate.
+    if (!authenticated || demoMode || appLocked) return;
+    const startedAt = Date.now();
+    lastActivityRef.current = startedAt;
+    hiddenAtRef.current = document.hidden ? startedAt : 0;
+
+    let lastPersistedAt = 0;
+    const persistNow = () => {
+      lastPersistedAt = Date.now();
+      persistLastActivity(lastActivityRef.current);
     };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, [authenticated, demoMode]);
+    const recordActivity = () => {
+      const now = Date.now();
+      if (now - lastActivityRef.current >= ACTIVITY_THROTTLE_MS)
+        lastActivityRef.current = now;
+      if (now - lastPersistedAt >= ACTIVITY_PERSIST_INTERVAL_MS) persistNow();
+    };
+    const persistWhenHidden = () => {
+      if (document.hidden) persistNow();
+    };
+    const checkInactivity = () => {
+      const now = Date.now();
+      if (document.hidden) {
+        if (!hiddenAtRef.current) hiddenAtRef.current = now;
+        return;
+      }
+      const hiddenTooLong =
+        hiddenAtRef.current > 0 && now - hiddenAtRef.current >= INACTIVITY_LOCK_MS;
+      hiddenAtRef.current = 0;
+      const idleTooLong = now - lastActivityRef.current >= INACTIVITY_LOCK_MS;
+      if (hiddenTooLong || idleTooLong) setAppLocked(true);
+    };
+
+    const activityOptions: AddEventListenerOptions = { passive: true, capture: true };
+    for (const eventName of ACTIVITY_EVENTS)
+      window.addEventListener(eventName, recordActivity, activityOptions);
+    document.addEventListener("visibilitychange", persistWhenHidden);
+    window.addEventListener("pagehide", persistNow);
+    document.addEventListener("visibilitychange", checkInactivity);
+    window.addEventListener("focus", checkInactivity);
+    const interval = window.setInterval(checkInactivity, INACTIVITY_CHECK_INTERVAL_MS);
+
+    return () => {
+      for (const eventName of ACTIVITY_EVENTS)
+        window.removeEventListener(eventName, recordActivity, activityOptions);
+      document.removeEventListener("visibilitychange", persistWhenHidden);
+      window.removeEventListener("pagehide", persistNow);
+      document.removeEventListener("visibilitychange", checkInactivity);
+      window.removeEventListener("focus", checkInactivity);
+      window.clearInterval(interval);
+    };
+  }, [authenticated, demoMode, appLocked]);
   useEffect(() => {
     if (!profileMenuOpen) return;
     const closeProfileMenu = (event: PointerEvent) => {
@@ -651,6 +766,15 @@ function App() {
         setGoalEntries(finance.goalEntries);
         setProfile(userProfile);
         setExcelModel(model || DEFAULT_EXCEL_MODEL);
+        // The removed-accounts history is secondary: never block the app on it.
+        listArchivedAccounts()
+          .then((archived) => {
+            if (active && authUserIdRef.current === authUserId)
+              setArchivedAccounts(archived);
+          })
+          .catch((reason: unknown) =>
+            console.error("No se pudieron cargar las cuentas eliminadas", reason),
+          );
       })
       .catch(async (error: unknown) => {
         console.error("No se pudieron cargar las cuentas", error);
@@ -1006,16 +1130,37 @@ function App() {
     setAccountModal(null);
   }
   async function removeAccount(account: Account) {
-    if (demoMode)
-      setAccounts((current) =>
-        current.filter((item) => item.id !== account.id),
-      );
-    else {
-      await deactivateAccount(account.id);
-      setAccounts((current) =>
-        current.filter((item) => item.id !== account.id),
-      );
+    if (!demoMode) await deactivateAccount(account.id);
+    setAccounts((current) =>
+      current.filter((item) => item.id !== account.id),
+    );
+    // Same timestamp the DB trigger stores (close enough for display).
+    setArchivedAccounts((current) => [
+      { ...account, is_active: false, deactivated_at: new Date().toISOString() },
+      ...current.filter((item) => item.id !== account.id),
+    ]);
+  }
+  async function restoreArchivedAccount(account: ArchivedAccount) {
+    let restored: Account;
+    if (demoMode) {
+      const { deactivated_at: _removedAt, ...rest } = account;
+      restored = {
+        ...rest,
+        is_active: true,
+        sort_order:
+          accounts.reduce((max, item) => Math.max(max, item.sort_order), -1) + 1,
+      };
+    } else {
+      restored = await restoreAccount(account.id);
     }
+    // Back into `accounts` (at the end) before any reorder can run.
+    setAccounts((current) => [
+      ...current.filter((item) => item.id !== restored.id),
+      restored,
+    ]);
+    const remaining = archivedAccounts.filter((item) => item.id !== account.id);
+    setArchivedAccounts((current) => current.filter((item) => item.id !== account.id));
+    if (!remaining.length) setArchivedAccountsOpen(false);
   }
   async function saveAccountOrder(accountIds: string[]) {
     if (accountIds.length !== accounts.length || new Set(accountIds).size !== accounts.length) return;
@@ -1411,12 +1556,15 @@ function App() {
       setGoalEntries([]);
       setProfile(null);
       setExcelModel(null);
+      setArchivedAccounts([]);
+      setArchivedAccountsOpen(false);
       return;
     }
     await supabase?.auth.signOut();
   }
   function enterDemo() {
     setAccounts(demoAccounts);
+    setArchivedAccounts([]);
     setCategories(demoCategories);
     setTransactions(demoTransactions);
     setGoals(demoGoals);
@@ -1464,7 +1612,13 @@ function App() {
     .join("") || "U";
   return (
     <div className="app-shell">
-      {authenticated && appLocked && <AppLock userId={authUserId || profile?.id || "current-user"} email={authEmail || localStorage.getItem("cuentas:last-email") || ""} onUnlock={() => setAppLocked(false)} />}
+      {authenticated && appLocked && <AppLock userId={authUserId || profile?.id || "current-user"} email={authEmail || localStorage.getItem("cuentas:last-email") || ""} onUnlock={() => {
+        const now = Date.now();
+        lastActivityRef.current = now;
+        hiddenAtRef.current = now;
+        persistLastActivity(now);
+        setAppLocked(false);
+      }} />}
       <aside className="sidebar">
         <div className="sidebar-logo">
           <div className="brand-mark small">
@@ -1641,6 +1795,8 @@ function App() {
             onGoalHistory={setGoalHistoryModal}
             onGoalCreate={() => setGoalCreateModalOpen(true)}
             onSeeAll={() => setScreen("movimientos")}
+            onAddAccount={() => setAccountModal("new")}
+            onImportExcel={() => setScreen("excel")}
             onEditTransaction={(transaction) => setTransactionModal({ edit: transaction })}
             onDeleteTransaction={removeTransaction}
           />
@@ -1673,6 +1829,8 @@ function App() {
             onReorder={saveAccountOrder}
             onTransfer={setCapitalTransferModal}
             onGeneralTransfer={() => setCapitalTransferModal("general")}
+            archivedCount={archivedAccounts.length}
+            onOpenArchived={() => setArchivedAccountsOpen(true)}
             onTransaction={(account, kind) =>
               setTransactionModal({
                 accountId: account.id,
@@ -1840,8 +1998,21 @@ function App() {
         <AccountModal
           userId={profile?.id || "demo-owner"}
           account={accountModal === "new" ? undefined : accountModal}
+          archivedAccounts={archivedAccounts}
           onClose={() => setAccountModal(null)}
           onSave={saveAccount}
+          onRestoreArchived={async (archived) => {
+            await restoreArchivedAccount(archived);
+            setAccountModal(null);
+          }}
+        />
+      )}
+      {archivedAccountsOpen && archivedAccounts.length > 0 && (
+        <ArchivedAccountsModal
+          accounts={archivedAccounts}
+          transactions={transactions}
+          onRestore={restoreArchivedAccount}
+          onClose={() => setArchivedAccountsOpen(false)}
         />
       )}
       {capitalTransferModal && (
@@ -2000,6 +2171,20 @@ function NavButton({
     </button>
   );
 }
+/** Capital is the system bridge account for imported money not yet assigned to a real account. */
+function isCapitalAccount(account: Pick<Account, "name">) {
+  return account.name.trim().toLocaleLowerCase("es") === "capital";
+}
+
+/** An untouched Capital (balance 0, no movements) is hidden from the home screen. */
+function isUnusedCapitalAccount(account: Account, transactions: Transaction[]) {
+  return (
+    isCapitalAccount(account) &&
+    accountBalance(account, transactions) === 0 &&
+    !transactions.some((item) => item.account_id === account.id)
+  );
+}
+
 function accountBalance(account: Account, transactions: Transaction[]) {
   return (
     account.opening_balance +
@@ -2031,6 +2216,8 @@ function Dashboard({
   onGoalHistory,
   onGoalCreate,
   onSeeAll,
+  onAddAccount,
+  onImportExcel,
   onEditTransaction,
   onDeleteTransaction,
 }: {
@@ -2051,9 +2238,16 @@ function Dashboard({
   onGoalHistory: (goal: FinancialGoal) => void;
   onGoalCreate: () => void;
   onSeeAll: () => void;
+  onAddAccount: () => void;
+  onImportExcel: () => void;
   onEditTransaction: (transaction: Transaction) => void;
   onDeleteTransaction: (transaction: Transaction) => Promise<void>;
 }) {
+  const visibleAccounts = accounts.filter(
+    (account) => !isUnusedCapitalAccount(account, transactions),
+  );
+  // No own accounts yet and Capital untouched: show onboarding instead of "Capital $0".
+  const noAccountsYet = visibleAccounts.length === 0;
   const [expenseWidget, setExpenseWidget] = useState<"bars" | "pie">(() =>
     localStorage.getItem(EXPENSE_WIDGET_STORAGE_KEY) === "pie" ? "pie" : "bars",
   );
@@ -2061,7 +2255,7 @@ function Dashboard({
   const savingsAccountIds = new Set(
     goals.flatMap((goal) => goal.linked_account_id ? [goal.linked_account_id] : []),
   );
-  const accountBreakdown = accounts.map((account) => ({
+  const accountBreakdown = visibleAccounts.map((account) => ({
     ...account,
     balance: accountBalance(account, transactions),
     isSavings: savingsAccountIds.has(account.id),
@@ -2153,7 +2347,13 @@ function Dashboard({
         </button>
         {balanceBreakdownOpen && (
           <div className="balance-breakdown">
-            <p className="balance-breakdown-heading">Cuentas disponibles</p>
+            {noAccountsYet ? (
+              <p className="balance-breakdown-empty">
+                Cuando agregues cuentas verás aquí cómo se reparte tu dinero.
+              </p>
+            ) : (
+              <p className="balance-breakdown-heading">Cuentas disponibles</p>
+            )}
             {regularAccountBreakdown.map((account) => (
               <div key={account.id}>
                 <i style={{ background: account.color }} aria-hidden="true" />
@@ -2211,17 +2411,32 @@ function Dashboard({
             <p className="eyebrow">TUS BOLSILLOS</p>
             <h3>Cuentas</h3>
           </div>
-          <button onClick={onSeeAll}>Ver movimientos</button>
+          {!noAccountsYet && <button onClick={onSeeAll}>Ver movimientos</button>}
         </div>
-        <div className="account-row-list">
-          {accounts.slice(0, 4).map((account) => (
-            <AccountRow
-              key={account.id}
-              account={account}
-              transactions={transactions}
-            />
-          ))}
-        </div>
+        {noAccountsYet ? (
+          <EmptyState
+            icon={<WalletCards />}
+            title="Aún no tienes cuentas"
+            text="Agrega tu banco, billetera o efectivo para empezar a registrar tu dinero."
+          >
+            <button type="button" className="compact-primary" onClick={onAddAccount}>
+              <Plus size={17} /> Agregar cuenta
+            </button>
+            <button type="button" className="empty-state-link" onClick={onImportExcel}>
+              <FileSpreadsheet size={16} /> Importar desde Excel
+            </button>
+          </EmptyState>
+        ) : (
+          <div className="account-row-list">
+            {visibleAccounts.slice(0, 4).map((account) => (
+              <AccountRow
+                key={account.id}
+                account={account}
+                transactions={transactions}
+              />
+            ))}
+          </div>
+        )}
       </section>
       <section className="card category-card">
         <div className="section-heading">
@@ -2987,6 +3202,8 @@ function Accounts({
   onTransaction,
   onTransfer,
   onGeneralTransfer,
+  archivedCount,
+  onOpenArchived,
 }: {
   accounts: Account[];
   transactions: Transaction[];
@@ -2998,6 +3215,8 @@ function Accounts({
   onTransaction: (account: Account, kind: TransactionKind) => void;
   onTransfer: (account: Account) => void;
   onGeneralTransfer: () => void;
+  archivedCount: number;
+  onOpenArchived: () => void;
 }) {
   const [confirming, setConfirming] = useState<string | null>(null);
   const [removeError, setRemoveError] = useState("");
@@ -3045,7 +3264,21 @@ function Accounts({
           <p className="eyebrow">ORGANIZACIÓN</p>
           <h3>Tus cuentas y bolsillos</h3>
         </div>
-        <div className="accounts-heading-actions">
+        <div className={`accounts-heading-actions${archivedCount > 0 ? " has-history" : ""}`}>
+          {archivedCount > 0 && (
+            <button
+              type="button"
+              className="secondary-button accounts-history-button"
+              onClick={onOpenArchived}
+              aria-label="Cuentas eliminadas"
+              title="Cuentas eliminadas"
+            >
+              <History size={18} />
+              <span className="accounts-history-badge" aria-hidden="true">
+                {archivedCount > 99 ? "99+" : archivedCount}
+              </span>
+            </button>
+          )}
           <button className="secondary-button" onClick={onGeneralTransfer}>
             <ArrowUpRight size={18} /> Pasar dinero
           </button>
@@ -3060,7 +3293,7 @@ function Accounts({
       </p>
       <div className={`accounts-detail-grid ${draggedId ? "is-sorting" : ""}`} onPointerMove={(event) => { if (!draggedId || event.pointerType === "mouse") return; const target = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-account-id]"); if (target?.dataset.accountId) moveDraggedAccount(target.dataset.accountId); }} onPointerUp={finishDrag} onPointerCancel={() => { setDraggedId(null); setDragOverId(null); setOrderedAccounts(accounts); }}>
         {orderedAccounts.map((account) => {
-          const isCapital = account.name.trim().toLocaleLowerCase("es") === "capital";
+          const isCapital = isCapitalAccount(account);
           const isSavingsPocket = savingsAccountIds.has(account.id);
           const related = transactions.filter(
             (item) => item.account_id === account.id,
@@ -3179,23 +3412,66 @@ function Accounts({
                   </>
                 )}
               </div>
-              {confirming === account.id && (
-                <div className="deactivate-confirm">
-                  <span>
-                    {isCapital
-                      ? "¿Quitar Capital? Los movimientos anteriores se conservarán, pero las filas de Excel que no indiquen una cuenta ya no podrán importarse."
-                      : "¿Quitar de tus cuentas activas?"}
-                  </span>
-                  {removeError && <small className="form-error">{removeError}</small>}
-                  <button
-                    onClick={() => void confirmRemove(account)}
-                    disabled={removing}
+              {confirming === account.id && (() => {
+                const balance = accountBalance(account, transactions);
+                const hasBalance = balance !== 0;
+                return (
+                  <div
+                    className={`deactivate-confirm${hasBalance ? " has-balance" : ""}`}
+                    role="alertdialog"
+                    aria-label={`Quitar ${account.name}`}
                   >
-                    {removing ? "Quitando…" : "Sí, quitar"}
-                  </button>
-                  <button onClick={() => setConfirming(null)} disabled={removing}>Cancelar</button>
-                </div>
-              )}
+                    <div className="deactivate-confirm-copy">
+                      {isCapital ? (
+                        <span>
+                          Capital recibe el dinero que importas desde Excel sin cuenta
+                          asignada. Si la quitas, esas filas no se podrán importar hasta
+                          que la restaures desde Cuentas eliminadas.
+                        </span>
+                      ) : (
+                        <span>
+                          ¿Quitar de tus cuentas activas? Podrás restaurarla desde
+                          Cuentas eliminadas.
+                        </span>
+                      )}
+                      {hasBalance && (
+                        <span className="deactivate-confirm-balance">
+                          Esta cuenta tiene {money.format(balance)}. Si la quitas, ese
+                          dinero dejará de contar en tu disponible.
+                        </span>
+                      )}
+                      {removeError && <small className="form-error">{removeError}</small>}
+                    </div>
+                    <div className="deactivate-confirm-actions">
+                      {hasBalance && (
+                        <button
+                          type="button"
+                          className="deactivate-confirm-transfer"
+                          onClick={() => {
+                            setConfirming(null);
+                            onTransfer(account);
+                          }}
+                          disabled={removing || accounts.length < 2}
+                          title={accounts.length < 2 ? "Necesitas otra cuenta activa para pasar el dinero" : undefined}
+                        >
+                          <ArrowUpRight size={14} /> Pasar dinero
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="deactivate-confirm-danger"
+                        onClick={() => void confirmRemove(account)}
+                        disabled={removing}
+                      >
+                        {removing ? "Quitando…" : hasBalance ? "Quitar de todas formas" : "Sí, quitar"}
+                      </button>
+                      <button type="button" onClick={() => setConfirming(null)} disabled={removing}>
+                        Cancelar
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
             </article>
           );
         })}
@@ -4375,11 +4651,24 @@ function ReceiptButton({ receipt }: { receipt: TransactionReceipt }) {
     </span>
   );
 }
-function EmptyState({ text }: { text: string }) {
+function EmptyState({
+  text,
+  title,
+  icon,
+  children,
+}: {
+  text: string;
+  title?: string;
+  icon?: React.ReactNode;
+  /** Optional actions shown under the text. */
+  children?: React.ReactNode;
+}) {
   return (
-    <div className="empty-state">
-      <Sparkles />
+    <div className={`empty-state${title || children ? " empty-state-rich" : ""}`}>
+      {icon ?? <Sparkles />}
+      {title && <h4>{title}</h4>}
       <span>{text}</span>
+      {children && <div className="empty-state-actions">{children}</div>}
     </div>
   );
 }
@@ -5114,6 +5403,108 @@ function GoalHistoryModal({
                 : "Todavía no hay aportes ni ajustes en esta meta."
             }
           />
+        )}
+      </section>
+    </div>
+  );
+}
+
+function archivedAccountKindLabel(kind: Account["kind"]) {
+  return kind === "cash" ? "Efectivo" : kind === "pocket" ? "Bolsillo" : "Banco";
+}
+
+function ArchivedAccountsModal({
+  accounts,
+  transactions,
+  onRestore,
+  onClose,
+}: {
+  accounts: ArchivedAccount[];
+  transactions: Transaction[];
+  onRestore: (account: ArchivedAccount) => Promise<void>;
+  onClose: () => void;
+}) {
+  useModalBehavior(onClose);
+  const [restoringId, setRestoringId] = useState<string | null>(null),
+    [error, setError] = useState("");
+  async function restore(account: ArchivedAccount) {
+    setRestoringId(account.id);
+    setError("");
+    try {
+      // The parent removes the row (and closes the modal when it was the last one).
+      await onRestore(account);
+    } catch (reason) {
+      console.error("No se pudo restaurar la cuenta", reason);
+      setError(readableAppError(reason, `No pudimos restaurar ${account.name}.`));
+    } finally {
+      setRestoringId(null);
+    }
+  }
+
+  return (
+    <div
+      className="modal-backdrop"
+      onPointerDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <section
+        className="modal goal-modal goal-history-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="archived-accounts-modal-title"
+      >
+        <div className="modal-header">
+          <div>
+            <p className="eyebrow">HISTORIAL</p>
+            <h3 id="archived-accounts-modal-title">Cuentas eliminadas</h3>
+          </div>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={onClose}
+            aria-label="Cerrar cuentas eliminadas"
+          >
+            <X />
+          </button>
+        </div>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        {accounts.length ? (
+          <div className="goal-history-list">
+            {accounts.map((account) => (
+              <article className="goal-history-row archived-account-row" key={account.id}>
+                <span
+                  className="account-icon"
+                  style={{ color: account.color, background: `${account.color}18` }}
+                  aria-hidden="true"
+                >
+                  <Landmark />
+                </span>
+                <div className="goal-history-copy">
+                  <b>{account.name}</b>
+                  <div className="goal-history-meta">
+                    <small>{archivedAccountKindLabel(account.kind)}</small>
+                    {account.deactivated_at && (
+                      <time dateTime={account.deactivated_at}>
+                        Eliminada el {goalEntryDate.format(new Date(account.deactivated_at))}
+                      </time>
+                    )}
+                  </div>
+                </div>
+                <strong>{money.format(accountBalance(account, transactions))}</strong>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => void restore(account)}
+                  disabled={restoringId !== null}
+                >
+                  {restoringId === account.id ? "Restaurando…" : "Restaurar"}
+                </button>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <EmptyState text="No tienes cuentas eliminadas." />
         )}
       </section>
     </div>
@@ -6012,16 +6403,20 @@ function CapitalTransferModal({
 function AccountModal({
   userId,
   account,
+  archivedAccounts,
   onClose,
   onSave,
+  onRestoreArchived,
 }: {
   userId: string;
   account?: Account;
+  archivedAccounts: ArchivedAccount[];
   onClose: () => void;
   onSave: (
     input: Pick<Account, "name" | "kind" | "opening_balance" | "color">,
     existing?: Account,
   ) => Promise<void>;
+  onRestoreArchived: (archived: ArchivedAccount) => Promise<void>;
 }) {
   const { draft, patchDraft, clearDraft, discardDraft } = useFormDraft(
     userId,
@@ -6034,17 +6429,30 @@ function AccountModal({
     },
   );
   const [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
+    [error, setError] = useState(""),
+    // Removed account whose name blocks this one: unique(user_id, name) includes inactive rows.
+    [archivedConflict, setArchivedConflict] = useState<ArchivedAccount | null>(null);
   useModalBehavior(onClose);
+  function findArchivedByName(name: string) {
+    return archivedAccounts.find((item) => item.name.trim() === name) ?? null;
+  }
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (draft.opening === null) return;
-    setBusy(true);
+    const name = draft.name.trim();
     setError("");
+    setArchivedConflict(null);
+    const renaming = !account || account.name.trim() !== name;
+    const conflict = renaming ? findArchivedByName(name) : null;
+    if (conflict) {
+      setArchivedConflict(conflict);
+      return;
+    }
+    setBusy(true);
     try {
       await onSave(
         {
-          name: draft.name.trim(),
+          name,
           kind: draft.kind,
           opening_balance: draft.opening,
           color: draft.color,
@@ -6054,8 +6462,26 @@ function AccountModal({
       clearDraft();
     } catch (reason) {
       console.error("No se pudo guardar la cuenta", reason);
-      setError(readableAppError(reason, "No pudimos guardar la cuenta."));
+      const lateConflict =
+        (reason as { code?: string } | null)?.code === "23505"
+          ? findArchivedByName(name)
+          : null;
+      if (lateConflict) setArchivedConflict(lateConflict);
+      else setError(readableAppError(reason, "No pudimos guardar la cuenta."));
     } finally {
+      setBusy(false);
+    }
+  }
+  async function restoreConflict() {
+    if (!archivedConflict) return;
+    setBusy(true);
+    setError("");
+    try {
+      await onRestoreArchived(archivedConflict);
+      clearDraft();
+    } catch (reason) {
+      console.error("No se pudo restaurar la cuenta", reason);
+      setError(readableAppError(reason, "No pudimos restaurar la cuenta."));
       setBusy(false);
     }
   }
@@ -6096,7 +6522,10 @@ function AccountModal({
             <input
               maxLength={50}
               value={draft.name}
-              onChange={(event) => patchDraft("name", event.target.value)}
+              onChange={(event) => {
+                setArchivedConflict(null);
+                patchDraft("name", event.target.value);
+              }}
               placeholder="Ej. Ahorros"
               required
             />
@@ -6136,6 +6565,32 @@ function AccountModal({
               onChange={(event) => patchDraft("color", event.target.value)}
             />
           </label>
+          {archivedConflict && (
+            <div className="archived-name-conflict" role="alert">
+              {account ? (
+                <p>
+                  Ya tienes una cuenta eliminada llamada{" "}
+                  <b>{archivedConflict.name}</b>. Usa otro nombre o restáurala
+                  desde Cuentas eliminadas.
+                </p>
+              ) : (
+                <>
+                  <p>
+                    Ya tienes una cuenta eliminada llamada{" "}
+                    <b>{archivedConflict.name}</b>.
+                  </p>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => void restoreConflict()}
+                    disabled={busy}
+                  >
+                    <History size={16} /> {busy ? "Restaurando…" : "Restaurarla"}
+                  </button>
+                </>
+              )}
+            </div>
+          )}
           {error && <p className="form-error" role="alert">{error}</p>}
           <div className="draft-form-actions">
             <button
