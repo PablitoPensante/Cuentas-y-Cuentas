@@ -491,7 +491,7 @@ function App() {
     localStorage.setItem(THEME_STORAGE_KEY, theme);
     document
       .querySelector('meta[name="theme-color"]')
-      ?.setAttribute("content", theme === "dark" ? "#080b12" : "#f4f7f5");
+      ?.setAttribute("content", theme === "dark" ? "#0d131c" : "#ffffff");
   }, [theme]);
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: "auto" });
@@ -1743,6 +1743,7 @@ function App() {
           aria-label="Añadir movimiento"
         >
           <Plus />
+          <span>Añadir</span>
         </button>
         <NavButton
           active={screen === "cuentas"}

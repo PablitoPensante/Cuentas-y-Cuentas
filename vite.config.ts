@@ -20,8 +20,8 @@ export default defineConfig(({ command }) => ({
         start_url: './',
         scope: './',
         display: 'standalone',
-        background_color: '#080b12',
-        theme_color: '#080b12',
+        background_color: '#0d131c',
+        theme_color: '#0d131c',
         categories: ['finance', 'productivity'],
         share_target: {
           action: './share-target',
